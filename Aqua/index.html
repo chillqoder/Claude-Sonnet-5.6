@@ -1,0 +1,4015 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Living Glass Aquarium</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2306121f'/%3E%3Cpath d='M3 8c2-3 6-3 8 0l2-2v4l-2-2c-2 3-6 3-8 0z' fill='%23ff8a2a'/%3E%3C/svg%3E">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #06121f; }
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  canvas { display: block; touch-action: none; outline: none; }
+  #ui {
+    position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom));
+    transform: translateX(-50%); display: flex; gap: 4px; padding: 5px;
+    border-radius: 999px; background: rgba(8, 20, 32, .52);
+    border: 1px solid rgba(160, 205, 235, .13);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 10px 34px rgba(0, 0, 0, .35); z-index: 5; user-select: none;
+  }
+  #ui button {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    min-width: 44px; min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px;
+    background: transparent; color: #cde3ef; font: 500 13px/1 inherit; font-family: inherit;
+    letter-spacing: .02em; white-space: nowrap; cursor: pointer; transition: background .2s;
+  }
+  #ui button:hover { background: rgba(125, 190, 230, .14); }
+  #ui button:active { background: rgba(125, 190, 230, .24); }
+  #ui button:focus-visible { outline: 2px solid #7fd1ff; outline-offset: 1px; }
+  #ui svg { width: 15px; height: 15px; flex: none; }
+  #status {
+    position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px;
+    color: #8fb6cc; font-size: 14px; letter-spacing: .08em; pointer-events: none;
+    transition: opacity .9s ease;
+  }
+  #status.done { opacity: 0; }
+</style>
+</head>
+<body>
+<div id="status" role="status">Filling the aquarium…</div>
+
+<nav id="ui" aria-label="Aquarium controls">
+  <button id="btnReset" type="button" title="Reset view (R)">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.7-4"/><path d="M2.3 1.8v2.6h2.6"/></svg>
+    <span>Reset view</span>
+  </button>
+  <button id="btnPause" type="button" title="Pause or resume (Space)" aria-pressed="false">
+    <svg id="icoPause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3.2" height="11" rx="1"/><rect x="9.3" y="2.5" width="3.2" height="11" rx="1"/></svg>
+    <svg id="icoPlay" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" style="display:none"><path d="M4 2.8v10.4a.8.8 0 0 0 1.2.7l8.4-5.2a.8.8 0 0 0 0-1.4L5.2 2.1a.8.8 0 0 0-1.2.7z"/></svg>
+    <span id="pauseLabel">Pause</span>
+  </button>
+</nav>
+
+<script>
+  // Если модули не загрузились (нет сети / нет WebGL2), честно сообщаем об этом вместо пустого экрана.
+  window.__aquaBoot = setTimeout(function () {
+    var s = document.getElementById('status');
+    if (s && !s.classList.contains('done')) s.textContent = 'Still loading… Three.js comes from cdn.jsdelivr.net — check the network connection.';
+  }, 12000);
+</script>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+/* =============================================================================
+   LIVING GLASS AQUARIUM — процедурный аквариум на Three.js (r164).
+   Все модели, текстуры и освещение создаются кодом во время запуска;
+   извне загружаются только сам Three.js и его аддоны по CDN.
+
+   Разделы файла:
+     1. Ядро: размеры, случайные числа, шум
+     2. Вода: волны, круги на поверхности, общее течение
+     3. Материалы: студийное окружение, каустики, патчи шейдеров
+     4. Аквариум: стёкла, швы, рамки, тумба, фон
+     5. Оптика: каустики, преломление, объём воды, вывод кадра
+     6. Фильтр, пузыри и взвесь
+     7. Галька и грунт
+     8. Замок
+     9. Растения
+    10. Рыбы (общая часть и четыре вида)
+    11. Поведение рыб и препятствия
+    12. Краб
+    13. Улитки
+    14. Сцена, камера, интерфейс, цикл анимации
+   ============================================================================= */
+
+/* ========================= 1. Ядро ========================= */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const TAU = Math.PI * 2;
+const { clamp, lerp } = THREE.MathUtils;
+const smooth = (x, a, b) => THREE.MathUtils.smoothstep(x, a, b);      // 0 при x<=a, 1 при x>=b
+const kExp = (rate, dt) => 1 - Math.exp(-rate * dt);                  // независимое от FPS сглаживание
+const UP = V3(0, 1, 0);
+
+// Габариты аквариума: 8 × 4 × 5 (X × Z × Y), дно на y = 0, вода на y = 4.55
+const TANK = { hw: 4.0, hd: 2.0, h: 5.0, t: 0.08 };
+const IN = { x: TANK.hw - TANK.t, z: TANK.hd - TANK.t, floor: TANK.t };
+const WATER_Y = 4.55;
+
+// Воспроизводимый генератор случайных чисел (mulberry32)
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rand = mulberry32(19770325);
+const rr = (a, b) => a + (b - a) * rand();
+const pick = list => list[Math.floor(rand() * list.length)];
+
+// Трилинейный value noise для процедурной геометрии (диапазон [-1, 1])
+function hash3i(x, y, z) {
+  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1103515245);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+function noise3(x, y, z) {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = x - ix, fy = y - iy, fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
+  const c = (dx, dy, dz) => hash3i(ix + dx, iy + dy, iz + dz);
+  const x00 = lerp(c(0, 0, 0), c(1, 0, 0), ux), x10 = lerp(c(0, 1, 0), c(1, 1, 0), ux);
+  const x01 = lerp(c(0, 0, 1), c(1, 0, 1), ux), x11 = lerp(c(0, 1, 1), c(1, 1, 1), ux);
+  return lerp(lerp(x00, x10, uy), lerp(x01, x11, uy), uz) * 2 - 1;
+}
+function fbm3(x, y, z, octaves = 3) {
+  let sum = 0, amp = 0.5, f = 1;
+  for (let i = 0; i < octaves; i++) { sum += amp * noise3(x * f, y * f, z * f); f *= 2.03; amp *= 0.5; }
+  return sum;
+}
+
+// Гладкая интерполяция по таблице [[s, v], ...] (кубическая Эрмита)
+function curveTable(points) {
+  const n = points.length;
+  const m = points.map((p, i) => {
+    const a = points[Math.max(i - 1, 0)], b = points[Math.min(i + 1, n - 1)];
+    return (b[1] - a[1]) / Math.max(b[0] - a[0], 1e-6);
+  });
+  return s => {
+    if (s <= points[0][0]) return points[0][1];
+    if (s >= points[n - 1][0]) return points[n - 1][1];
+    let i = 0;
+    while (s > points[i + 1][0]) i++;
+    const [s0, v0] = points[i], [s1, v1] = points[i + 1];
+    const h = s1 - s0, t = (s - s0) / h, t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * v0 + (t3 - 2 * t2 + t) * h * m[i]
+         + (-2 * t3 + 3 * t2) * v1 + (t3 - t2) * h * m[i + 1];
+  };
+}
+const shortestAngle = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+
+// Общие uniform-переменные: одно время для всех анимаций (пауза замораживает всё сразу)
+const SHARED = {
+  uTime: { value: 0 },
+  uRipples: { value: Array.from({ length: 24 }, () => new THREE.Vector4(0, 0, -100, 0)) },
+  uPlume: { value: new THREE.Vector4(3.15, -1.12, 1, 0) },            // x, z, сила потока
+  uCaustics: { value: null },
+  uToLight: { value: V3(-0.26, 1.0, 0.34).normalize() },              // направление на основной свет
+  uLightRefr: { value: V3() },                                        // тот же луч после преломления в воду
+};
+{
+  const I = SHARED.uToLight.value.clone().negate();
+  const eta = 1 / 1.333, cosi = -I.y, k = 1 - eta * eta * (1 - cosi * cosi);
+  SHARED.uLightRefr.value.copy(I).multiplyScalar(eta).add(V3(0, eta * cosi - Math.sqrt(k), 0));
+}
+
+/* ========================= 2. Вода: волны и течение ========================= */
+// [направление x, z, длина волны, амплитуда, угловая частота, фаза]
+const WAVES = [
+  [0.92, 0.39, 2.90, 0.0105, 1.90, 0.0],
+  [-0.55, 0.83, 1.85, 0.0078, 2.40, 1.7],
+  [0.20, -0.98, 1.12, 0.0052, 3.10, 4.1],
+  [-0.97, -0.25, 0.72, 0.0029, 3.95, 2.6],
+  [0.66, 0.75, 0.47, 0.0017, 4.90, 5.3],
+].map(([dx, dz, len, amp, w, ph]) => {
+  const l = Math.hypot(dx, dz), k = TAU / len;
+  return { kx: (dx / l) * k, kz: (dz / l) * k, amp, w, ph };
+});
+
+// Высота поверхности воды в точке (без коротких кругов от пузырей) — для физики
+function waterHeight(x, z, t) {
+  let h = WATER_Y;
+  for (const w of WAVES) h += w.amp * Math.sin(w.kx * x + w.kz * z - w.w * t + w.ph);
+  const p = SHARED.uPlume.value;
+  const r = Math.hypot(x - p.x, z - p.y);
+  h += 0.0075 * p.z * Math.exp(-r * 1.5) * Math.sin(r * 13 - t * 8.5);
+  return h;
+}
+
+const glf = v => v.toFixed(6);
+// GLSL-версия поля волн: возвращает (смещение высоты, dh/dx, dh/dz)
+const WATER_GLSL = /* glsl */`
+#define WATER_Y ${glf(WATER_Y)}
+#define IN_X ${glf(IN.x)}
+#define IN_Z ${glf(IN.z)}
+#define FLOOR_Y ${glf(IN.floor)}
+uniform float uTime;
+uniform vec4 uRipples[24];
+uniform vec4 uPlume;
+vec3 waterField(vec2 p) {
+  vec3 r = vec3(0.0);
+  ${WAVES.map(w => `{ float a = ${glf(w.kx)} * p.x + ${glf(w.kz)} * p.y - ${glf(w.w)} * uTime + ${glf(w.ph)};
+    r.x += ${glf(w.amp)} * sin(a); float c = ${glf(w.amp)} * cos(a); r.y += c * ${glf(w.kx)}; r.z += c * ${glf(w.kz)}; }`).join('\n  ')}
+  // непрерывное волнение над струёй пузырей
+  {
+    vec2 d = p - uPlume.xy; float rad = length(d) + 1e-4;
+    float e = 0.0075 * uPlume.z * exp(-rad * 1.5); float a = rad * 13.0 - uTime * 8.5;
+    r.x += e * sin(a); r.yz += e * (13.0 * cos(a) - 1.5 * sin(a)) * d / rad;
+  }
+  // мениск: вода чуть поднимается у стенок
+  {
+    float mx = 0.012 * exp(-max(IN_X - abs(p.x), 0.0) * 30.0);
+    float mz = 0.012 * exp(-max(IN_Z - abs(p.y), 0.0) * 30.0);
+    r.x += mx + mz; r.y += sign(p.x) * mx * 30.0; r.z += sign(p.y) * mz * 30.0;
+  }
+  // расходящиеся и затухающие круги там, где всплыли пузыри
+  for (int i = 0; i < 24; i++) {
+    vec4 rp = uRipples[i];
+    float age = uTime - rp.z;
+    if (rp.w <= 0.0 || age < 0.0 || age > 2.4) continue;
+    vec2 d = p - rp.xy; float rad = length(d) + 1e-4;
+    float x = rad - 0.05 - 0.78 * age;
+    if (abs(x) > 0.24) continue;
+    float env = rp.w * exp(-age * 1.55) * exp(-x * x * 130.0);
+    float ph = x * 40.0;
+    r.x += env * cos(ph);
+    r.yz += env * (-260.0 * x * cos(ph) - 40.0 * sin(ph)) * d / rad;
+  }
+  return r;
+}
+`;
+
+// Мягкое общее течение: вверх у пузырей, влево по поверхности, вниз и обратно по дну.
+const FLOW = { strength: 1 };
+function currentAt(x, y, z, t, out) {
+  const p = SHARED.uPlume.value;
+  const lvl = (y - 2.3) / 2.25;
+  out.set(
+    -0.070 * lvl + 0.028 * Math.sin(z * 1.7 + t * 0.7 + y * 0.9),
+    0.010 * Math.sin(x * 1.3 + t * 0.9 + z),
+    0.024 * Math.sin(x * 1.1 + y * 1.4 - t * 0.6),
+  );
+  const dx = x - p.x, dz = z - p.y, d2 = dx * dx + dz * dz;
+  const up = Math.exp(-d2 / 0.14) * smooth(y, 1.6, 2.4);
+  out.y += 0.40 * up;
+  const spread = smooth(y, 3.6, 4.4) * Math.exp(-d2 / 0.9);
+  out.x += dx * 0.14 * spread;
+  out.z += dz * 0.14 * spread;
+  return out.multiplyScalar(FLOW.strength);
+}
+const CURRENT_GLSL = /* glsl */`
+vec3 aqCurrent(vec3 q, float t) {
+  float lvl = (q.y - 2.3) / 2.25;
+  vec3 c = vec3(
+    -0.070 * lvl + 0.028 * sin(q.z * 1.7 + t * 0.7 + q.y * 0.9),
+    0.010 * sin(q.x * 1.3 + t * 0.9 + q.z),
+    0.024 * sin(q.x * 1.1 + q.y * 1.4 - t * 0.6));
+  vec2 d = q.xz - vec2(3.15, -1.12);
+  c.y += 0.40 * exp(-dot(d, d) / 0.14) * smoothstep(1.6, 2.4, q.y);
+  c.xz += d * 0.14 * smoothstep(3.6, 4.4, q.y) * exp(-dot(d, d) / 0.9);
+  return c;
+}
+`;
+
+/* ========================= 3. Материалы ========================= */
+const NOISE_GLSL = /* glsl */`
+#define SRGB(r, g, b) pow(vec3(r, g, b), vec3(2.2))
+float hash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float vnoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), f.x),
+                 mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), f.x),
+                 mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p) {
+  return 0.55 * vnoise(p) + 0.3 * vnoise(p * 2.13 + 7.1) + 0.15 * vnoise(p * 4.37 + 3.3);
+}
+// Рельеф по высотной функции через производные (не требует касательных)
+vec3 aqBump(vec3 surfPos, vec3 n, float h, float strength) {
+  vec3 dpx = dFdx(surfPos), dpy = dFdy(surfPos);
+  float dhx = dFdx(h), dhy = dFdy(h);
+  vec3 r1 = cross(dpy, n), r2 = cross(n, dpx);
+  float det = dot(dpx, r1);
+  vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
+  return normalize(abs(det) * n - strength * grad);
+}
+`;
+
+// Каустики берутся из текстуры, рассчитанной из того же поля волн (см. раздел «Оптика»)
+const CAUSTIC_REF_Y = 0.55;
+const CAUSTIC_PARS = /* glsl */`
+uniform sampler2D uCaustics;
+uniform vec3 uLightRefr;
+uniform vec3 uToLight;
+uniform float uCausticStrength;
+float aqCaustic(vec3 wp, vec3 n) {
+  if (uCausticStrength <= 0.0) return 1.0;
+  float sub = (1.0 - smoothstep(4.36, 4.52, wp.y))
+    * step(abs(wp.x), ${glf(IN.x + 0.01)}) * step(abs(wp.z), ${glf(IN.z + 0.01)}) * step(-0.05, wp.y);
+  if (sub <= 0.0) return 1.0;
+  vec2 ref = wp.xz + uLightRefr.xz * ((${glf(CAUSTIC_REF_Y)} - wp.y) / uLightRefr.y);
+  float I = texture2D(uCaustics, (ref - vec2(-4.0, -2.0)) / vec2(8.0, 4.0)).r;
+  float facing = smoothstep(-0.25, 0.65, dot(n, uToLight));
+  float depth = mix(0.45, 1.0, smoothstep(0.1, 1.8, ${glf(WATER_Y)} - wp.y));
+  return max(1.0 + (min(I, 3.0) - 1.0) * uCausticStrength * 1.75 * facing * depth * sub, 0.28);
+}
+`;
+
+const WORLD_VARYINGS = /* glsl */`
+{
+  vec4 aqW = vec4(transformed, 1.0);
+  vec3 aqN = objectNormal;
+  #ifdef USE_INSTANCING
+    aqW = instanceMatrix * aqW;
+    aqN = mat3(instanceMatrix) * aqN;
+  #endif
+  aqW = modelMatrix * aqW;
+  vAqPos = aqW.xyz;
+  vAqNrm = normalize(mat3(modelMatrix) * aqN);
+}
+`;
+
+/**
+ * Дополняет стандартный материал: деформация вершин, процедурный цвет/рельеф и каустики.
+ * key обязан отличаться для разных вариантов кода — по нему three кеширует программы.
+ */
+function patchMaterial(material, o) {
+  const causticUniform = { value: o.caustics ?? 0 };
+  material.userData.caustic = causticUniform;
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, o.uniforms || {});
+    shader.uniforms.uCaustics = SHARED.uCaustics;
+    shader.uniforms.uToLight = SHARED.uToLight;
+    shader.uniforms.uLightRefr = SHARED.uLightRefr;
+    shader.uniforms.uCausticStrength = causticUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vAqPos;\nvarying vec3 vAqNrm;\n${o.vertexPars || ''}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n${o.normalCode || ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${o.vertexCode || ''}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>\n${WORLD_VARYINGS}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vAqPos;\nvarying vec3 vAqNrm;\n${NOISE_GLSL}\n${CAUSTIC_PARS}\n${o.fragmentPars || ''}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${o.colorCode || ''}`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${o.roughCode || ''}`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${o.metalCode || ''}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${o.bumpCode || ''}`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${o.emissiveCode || ''}`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        {
+          float cf = aqCaustic(vAqPos, normalize(vAqNrm) * (gl_FrontFacing ? 1.0 : -1.0));
+          reflectedLight.directDiffuse *= cf;
+          reflectedLight.directSpecular *= mix(1.0, cf, 0.3);
+        }`);
+  };
+  material.customProgramCacheKey = () => o.key;
+  return material;
+}
+
+// Материал теней с той же деформацией, что и у видимой поверхности
+function makeDepthMaterial(o) {
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+  m.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, o.uniforms || {});
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${o.vertexPars || ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${o.vertexCode || ''}`);
+  };
+  m.customProgramCacheKey = () => 'depth-' + o.key;
+  return m;
+}
+
+// Простой «каменный/гравийный» материал: пятна, зерно и (по желанию) мох у основания
+function makeStoneMaterial({ key, color = 0xffffff, roughness = 0.92, caustics = 0.75, moss = 0, mossBase = 0.4,
+  grain = 1, vertexColors = false, bump = 0.012 }) {
+  const m = new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, vertexColors });
+  const uniforms = { uMoss: { value: moss }, uMossBase: { value: mossBase }, uGrain: { value: grain }, uBump: { value: bump } };
+  return patchMaterial(m, {
+    key, caustics, uniforms,
+    fragmentPars: 'uniform float uMoss; uniform float uMossBase; uniform float uGrain; uniform float uBump; float aqH;',
+    colorCode: /* glsl */`
+      {
+        vec3 q = vAqPos * uGrain;
+        float big = fbm(q * 4.0), fine = vnoise(q * 38.0), spk = vnoise(q * 95.0);
+        diffuseColor.rgb *= 0.72 + 0.56 * big;
+        diffuseColor.rgb *= 0.86 + 0.28 * fine;
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.75, smoothstep(0.78, 0.92, spk) * 0.55);
+        diffuseColor.rgb *= 1.0 - 0.35 * (1.0 - smoothstep(0.08, 0.24, spk));
+        aqH = fbm(q * 14.0) + 0.35 * fine;
+        if (uMoss > 0.0) {
+          float h = vAqPos.y - uMossBase;
+          float patchy = fbm(vAqPos * 5.5 + 11.0) * 1.4 - 0.35 + (vnoise(vAqPos * 23.0) - 0.5) * 0.5;
+          float mk = (1.0 - smoothstep(0.02, 0.62, h - patchy * 0.45)) * uMoss;
+          vec3 mossColor = mix(SRGB(0.17, 0.25, 0.09), SRGB(0.33, 0.43, 0.16), vnoise(vAqPos * 31.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, mossColor, mk * 0.85);
+        }
+      }
+    `,
+    bumpCode: 'normal = aqBump(-vViewPosition, normal, aqH, uBump);',
+  });
+}
+
+// ---------- Студийное окружение, из которого берутся отражения ----------
+function createEnvironment(renderer) {
+  const scene = new THREE.Scene();
+  const geo = new THREE.SphereGeometry(30, 48, 32);
+  const top = new THREE.Color(0x0b1b33), mid = new THREE.Color(0x14404d), low = new THREE.Color(0x0b1114);
+  const colors = [];
+  const pos = geo.attributes.position;
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i) / 30;
+    if (y > 0) c.copy(mid).lerp(top, smooth(y, 0, 0.7));
+    else c.copy(mid).lerp(low, smooth(-y, 0, 0.35));
+    colors.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const panel = (w, h, p, color, k) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(k), side: THREE.DoubleSide }));
+    m.position.copy(p);
+    m.lookAt(0, 0, 0);
+    scene.add(m);
+  };
+  panel(11, 3.6, V3(-2, 13, 3), 0xfff1dc, 5.0);     // верхний софтбокс
+  panel(3, 1.2, V3(7, 10, -4), 0xffe7c4, 2.5);
+  panel(1.3, 9, V3(-13, 3, 5), 0xc4e6ff, 2.0);      // узкие боковые полосы — чистые блики на стекле
+  panel(0.9, 7, V3(12, 2, 6), 0x8ccfff, 1.6);
+  panel(5, 0.7, V3(4, 6, 13), 0xdcecff, 0.9);
+  panel(12, 2.5, V3(0, 1, -15), 0x1f6272, 1.0);
+  panel(17, 0.7, V3(-1, 3.3, -14), 0xa9dcea, 0.42);   // дальняя светлая полоса — её ломает рябь на воде
+  panel(4, 0.45, V3(5, 4.6, -12), 0xe8f6ff, 1.1);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envMap = pmrem.fromScene(scene, 0.02).texture;
+  const cubeRT = new THREE.WebGLCubeRenderTarget(256, {
+    type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
+  });
+  new THREE.CubeCamera(0.1, 100, cubeRT).update(renderer, scene);
+  pmrem.dispose();
+  return { envMap, cube: cubeRT.texture };
+}
+
+// Мягкое пятно (контактная тень) на canvas
+function makeShadowTexture(w, h, inset, blur, alpha = 1) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.shadowColor = `rgba(0,0,0,${alpha})`;
+  g.shadowBlur = blur;
+  g.shadowOffsetX = w * 2;
+  g.fillStyle = '#000';
+  const r = Math.min(w, h) * 0.08;
+  g.beginPath();
+  g.roundRect(inset - w * 2, inset, w - inset * 2, h - inset * 2, r);
+  g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  return t;
+}
+
+/* ========================= 4. Аквариум ========================= */
+const GLASS_VS = /* glsl */`
+varying vec3 vW; varying vec3 vN; varying vec3 vL; varying vec3 vLN;
+void main() {
+  vL = position; vLN = normal;
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vW = w.xyz;
+  vN = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * w;
+}
+`;
+// Физически обоснованное стекло: Френель (IOR 1.5), две поверхности пластины,
+// оттенок по длине пути в стекле, зеленоватые торцы и яркие кромки.
+const GLASS_FS = /* glsl */`
+uniform samplerCube uEnvCube;
+uniform vec3 uHalf; uniform vec3 uPaneN; uniform vec3 uToLight;
+uniform float uReflect; uniform float uThick;
+varying vec3 vW; varying vec3 vN; varying vec3 vL; varying vec3 vLN;
+void main() {
+  vec3 V = normalize(cameraPosition - vW);
+  vec3 N = normalize(vN);
+  if (!gl_FrontFacing) N = -N;
+  float cv = clamp(abs(dot(N, V)), 0.0, 1.0);
+  const float F0 = 0.04;                       // ((1.5 - 1) / (1.5 + 1))^2
+  float F = F0 + (1.0 - F0) * pow(1.0 - cv, 5.0);
+  float Fs = 2.0 * F / (1.0 + F);              // отражение от обеих граней пластины
+  vec3 env = textureCube(uEnvCube, reflect(-V, N)).rgb;
+  vec3 H = normalize(uToLight + V);
+  float spec = pow(max(dot(N, H), 0.0), 900.0) * 2.2;
+
+  vec3 d = uHalf - abs(vL);                    // расстояние до рёбер пластины
+  vec3 an = abs(vLN);
+  float border = an.x > 0.5 ? min(d.y, d.z) : (an.y > 0.5 ? min(d.x, d.z) : min(d.x, d.y));
+  float fw = fwidth(border);
+  float edge = 1.0 - smoothstep(0.0, 0.016 + fw * 1.2, border);
+  bool endFace = abs(dot(vLN, uPaneN)) < 0.5;  // торец пластины
+
+  vec3 col; float alpha;
+  if (endFace) {
+    float glow = 0.55 + 0.45 * pow(1.0 - cv, 2.0);
+    col = vec3(0.020, 0.135, 0.105) * glow + env * F * 0.7 + vec3(0.10, 0.34, 0.27) * edge * 0.55;
+    alpha = 0.55 + edge * 0.15;
+  } else {
+    float path = uThick / max(cv, 0.22);
+    float absorb = 1.0 - exp(-path * 0.32);
+    col = env * Fs * 0.85 * uReflect
+        + vec3(1.0, 0.97, 0.92) * spec * uReflect
+        + vec3(0.004, 0.030, 0.024) * absorb * 4.0
+        + vec3(0.09, 0.30, 0.25) * edge * 0.45;
+    alpha = absorb * 0.45 + Fs * 0.35 + edge * 0.18;
+  }
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+}
+`;
+
+function makeGlassMaterial(env, half, outward, reflect) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uEnvCube: { value: env.cube }, uHalf: { value: half }, uPaneN: { value: outward },
+      uToLight: SHARED.uToLight, uReflect: { value: reflect }, uThick: { value: TANK.t },
+    },
+    vertexShader: GLASS_VS, fragmentShader: GLASS_FS,
+    transparent: true, depthWrite: false,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  });
+}
+
+// Пять стеклянных панелей. Ближние к камере рисуются после воды, дальние — вместе с интерьером.
+function createGlass(world, overlay, env) {
+  const { hw, hd, h, t } = TANK;
+  const specs = [
+    ['front', V3(hw * 2, h - t, t), V3(0, t + (h - t) / 2, hd - t / 2), V3(0, 0, 1)],
+    ['back', V3(hw * 2, h - t, t), V3(0, t + (h - t) / 2, -hd + t / 2), V3(0, 0, -1)],
+    ['left', V3(t, h - t, hd * 2 - t * 2), V3(-hw + t / 2, t + (h - t) / 2, 0), V3(-1, 0, 0)],
+    ['right', V3(t, h - t, hd * 2 - t * 2), V3(hw - t / 2, t + (h - t) / 2, 0), V3(1, 0, 0)],
+    ['bottom', V3(hw * 2, t, hd * 2), V3(0, t / 2, 0), V3(0, -1, 0)],
+  ];
+  return specs.map(([name, size, p, outward]) => {
+    const geo = new THREE.BoxGeometry(size.x, size.y, size.z);
+    const half = size.clone().multiplyScalar(0.5);
+    const far = new THREE.Mesh(geo, makeGlassMaterial(env, half, outward, 0.35));
+    const near = new THREE.Mesh(geo, makeGlassMaterial(env, half, outward, 1.0));
+    far.name = `glass-${name}-far`; near.name = `glass-${name}-near`;
+    far.position.copy(p); near.position.copy(p);
+    far.renderOrder = -5;
+    world.add(far);
+    overlay.add(near);
+    return { name, near, far, center: p.clone(), outward, half };
+  });
+}
+
+const glassTmp = V3();
+function updateGlassVisibility(panes, camera) {
+  const v = glassTmp;
+  for (const pane of panes) {
+    v.copy(camera.position).sub(pane.center);
+    const outer = v.dot(pane.outward) - Math.abs(pane.outward.dot(pane.half)) > 0;
+    pane.near.visible = outer;
+    pane.far.visible = !outer;
+  }
+}
+
+// Силиконовые швы, чёрная нижняя рама и узкий верхний бортик
+function createTankFrame() {
+  const group = new THREE.Group();
+  group.name = 'tank-frame';
+  const black = new THREE.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.42, metalness: 0.25 });
+  const silicone = new THREE.MeshStandardMaterial({ color: 0x0a1115, roughness: 0.3, metalness: 0.0 });
+  const { hw, hd, h } = TANK;
+  const bar = (sx, sy, sz, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), black);
+    m.position.set(x, y, z);
+    m.receiveShadow = true;          // тени рама не отбрасывает: свет аквариума стоит внутри бортика
+    m.userData.redraw = true;
+    group.add(m);
+  };
+  // нижняя рама
+  const bh = 0.2, by = -0.035 + bh / 2, o = 0.035, inw = 0.1;
+  for (const s of [-1, 1]) {
+    bar(hw * 2 + o * 2, bh, o + inw, 0, by, s * (hd + (o - inw) / 2));
+    bar(o + inw, bh, hd * 2 - inw * 2, s * (hw + (o - inw) / 2), by, 0);
+  }
+  // верхний бортик
+  const th = 0.11, ty = h - th / 2 + 0.045, to = 0.035, ti = 0.075;
+  for (const s of [-1, 1]) {
+    bar(hw * 2 + to * 2, th, to + ti, 0, ty, s * (hd + (to - ti) / 2));
+    bar(to + ti, th, hd * 2 - ti * 2, s * (hw + (to - ti) / 2), ty, 0);
+  }
+  // швы во внутренних углах
+  const seam = (a, b) => {
+    const len = a.distanceTo(b);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, len, 8), silicone);
+    m.position.copy(a).add(b).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(UP, b.clone().sub(a).normalize());
+    group.add(m);
+  };
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) seam(V3(sx * IN.x, IN.floor, sz * IN.z), V3(sx * IN.x, h - 0.06, sz * IN.z));
+  for (const sz of [-1, 1]) seam(V3(-IN.x, IN.floor, sz * IN.z), V3(IN.x, IN.floor, sz * IN.z));
+  for (const sx of [-1, 1]) seam(V3(sx * IN.x, IN.floor, -IN.z), V3(sx * IN.x, IN.floor, IN.z));
+  return group;
+}
+
+// Тёмная тумба под аквариумом, мягкие контактные тени и пол
+function createPedestal() {
+  const group = new THREE.Group();
+  group.name = 'pedestal';
+  const wood = patchMaterial(new THREE.MeshStandardMaterial({ color: 0x38281c, roughness: 0.42, metalness: 0.08 }), {
+    key: 'wood',
+    colorCode: /* glsl */`
+      {
+        vec3 q = vAqPos;
+        float g = fbm(vec3(q.x * 0.9, q.y * 14.0 + fbm(q * 1.7) * 3.0, q.z * 0.9));
+        float line = smoothstep(0.42, 0.5, abs(fract(g * 5.0) - 0.5));
+        diffuseColor.rgb *= 0.7 + 0.75 * g;
+        diffuseColor.rgb *= 1.0 - 0.3 * line;
+      }`,
+  });
+  const lacquer = new THREE.MeshStandardMaterial({ color: 0x0c0d10, roughness: 0.28, metalness: 0.15 });
+  const add = (geo, mat, x, y, z) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.receiveShadow = true;
+    group.add(m);
+    return m;
+  };
+  add(new THREE.BoxGeometry(8.5, 0.13, 4.5), lacquer, 0, -0.1, 0);
+  add(new THREE.BoxGeometry(8.28, 2.35, 4.28), wood, 0, -1.34, 0);
+  add(new THREE.BoxGeometry(8.44, 0.16, 4.44), lacquer, 0, -2.58, 0);
+  // щели дверец и тонкие ручки
+  const gap = new THREE.MeshBasicMaterial({ color: 0x040405 });
+  for (const x of [-2.07, 0, 2.07]) add(new THREE.BoxGeometry(0.018, 2.05, 0.012), gap, x, -1.34, 2.146);
+  const metal = new THREE.MeshStandardMaterial({ color: 0x6d747c, roughness: 0.3, metalness: 0.9 });
+  for (const x of [-2.25, -1.89, 1.89, 2.25]) add(new THREE.BoxGeometry(0.035, 0.42, 0.035), metal, x, -0.9, 2.17);
+
+  const contact = new THREE.Mesh(new THREE.PlaneGeometry(9.0, 5.0), new THREE.MeshBasicMaterial({
+    map: makeShadowTexture(512, 288, 34, 26), transparent: true, opacity: 0.75, depthWrite: false,
+  }));
+  contact.rotation.x = -Math.PI / 2;
+  contact.position.y = -0.033;
+  group.add(contact);
+
+  const floorShadow = new THREE.Mesh(new THREE.PlaneGeometry(15, 9), new THREE.MeshBasicMaterial({
+    map: makeShadowTexture(512, 320, 96, 90), transparent: true, opacity: 0.85, depthWrite: false,
+  }));
+  floorShadow.rotation.x = -Math.PI / 2;
+  floorShadow.position.y = -2.655;
+  floorShadow.renderOrder = -8;
+  group.add(floorShadow);
+  return group;
+}
+
+// Фон: спокойный градиент от тёмно-бирюзового к тёмно-синему и пол, растворяющийся в нём
+function createBackdrop() {
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: {
+      uTop: { value: new THREE.Color(0x050a18) }, uMid: { value: new THREE.Color(0x0b2b3a) },
+      uLow: { value: new THREE.Color(0x04080d) }, uGlow: { value: new THREE.Color(0x154a58) },
+    },
+    vertexShader: 'varying vec3 vP; void main(){ vP = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }',
+    fragmentShader: /* glsl */`
+      uniform vec3 uTop, uMid, uLow, uGlow;
+      varying vec3 vP;
+      void main() {
+        vec3 d = normalize(vP - cameraPosition);
+        float y = d.y;
+        vec3 c = y > -0.08 ? mix(uMid, uTop, smoothstep(-0.08, 0.55, y)) : mix(uMid, uLow, (1.0 - smoothstep(-0.5, -0.08, y)));
+        // мягкое свечение за аквариумом
+        vec3 centre = normalize(vec3(0.0, 2.6, 0.0) - cameraPosition);
+        float g = pow(max(dot(d, centre), 0.0), 9.0);
+        c += uGlow * g * 0.55;
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(60, 48, 24), mat);
+  sky.renderOrder = -10;
+  sky.frustumCulled = false;
+  sky.name = 'backdrop';
+
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(30, 64), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uColor: { value: new THREE.Color(0x071018) } },
+    vertexShader: 'varying vec2 vP; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: 'uniform vec3 uColor; varying vec2 vP; void main(){ float a = 1.0 - smoothstep(6.0, 24.0, length(vP)); gl_FragColor = vec4(uColor, a * 0.92); }',
+  }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -2.66;
+  floor.renderOrder = -9;
+  const group = new THREE.Group();
+  group.name = 'studio';
+  group.add(sky, floor);
+  return group;
+}
+
+/* ========================= 5. Оптика ========================= */
+// Кадр строится так:
+//   1) каустики: сетка поверхности преломляет свет на плоскость у дна (яркость = отношение площадей);
+//   2) интерьер и студия — в HDR-буфер с глубиной (sceneRT);
+//   3) одним проходом: копия sceneRT с глубиной, объём воды (преломление, отражение, поглощение),
+//      рама, пузыри, ближние стёкла — без лишних перезагрузок буфера с MSAA;
+//   4) тональная компрессия и вывод на экран.
+
+const CAUSTIC_VS = /* glsl */`
+${WATER_GLSL}
+uniform vec3 uToLight; uniform vec3 uLightRefr;
+varying vec2 vOld; varying vec2 vNew;
+vec2 ripplesFine(vec2 p) {      // мелкая рябь только для рисунка каустик
+  // искривляем координаты, чтобы сетка бликов не выглядела регулярной решёткой
+  p += 0.12 * vec2(sin(p.y * 2.7 + uTime * 0.53) + sin(p.x * 1.9 - uTime * 0.41),
+                   sin(p.x * 2.3 - uTime * 0.47) + sin(p.y * 1.7 + uTime * 0.37));
+  vec2 g = vec2(0.0);
+  g += vec2(14.0, 9.0) * 0.00085 * cos(dot(p, vec2(14.0, 9.0)) - uTime * 4.1);
+  g += vec2(-11.0, 19.0) * 0.00056 * cos(dot(p, vec2(-11.0, 19.0)) + uTime * 4.9);
+  g += vec2(23.0, -13.0) * 0.00036 * cos(dot(p, vec2(23.0, -13.0)) - uTime * 6.0 + 1.3);
+  return g;
+}
+void main() {
+  vec2 p = position.xy;
+  // поле берём только внутри стенок: мениск и всё за стеклом не должны рисовать тёмные полосы на дне
+  vec2 inner = clamp(p, vec2(-IN_X, -IN_Z) + 0.16, vec2(IN_X, IN_Z) - 0.16);
+  vec3 f = waterField(inner);
+  f.yz += ripplesFine(p);
+  vec3 n = normalize(vec3(-f.y, 1.0, -f.z));
+  vec3 r = refract(-uToLight, n, 0.7502);
+  vec3 s = vec3(p.x, WATER_Y + f.x, p.y);
+  vec2 hit = s.xz + r.xz * ((${glf(CAUSTIC_REF_Y)} - s.y) / r.y);
+  vOld = s.xz + uLightRefr.xz * ((${glf(CAUSTIC_REF_Y)} - WATER_Y) / uLightRefr.y);
+  vNew = hit;
+  gl_Position = vec4((hit - vec2(-4.0, -2.0)) / vec2(8.0, 4.0) * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+const CAUSTIC_FS = /* glsl */`
+varying vec2 vOld; varying vec2 vNew;
+void main() {
+  vec2 a = dFdx(vOld), b = dFdy(vOld), c = dFdx(vNew), d = dFdy(vNew);
+  float before = abs(a.x * b.y - a.y * b.x);
+  float after = abs(c.x * d.y - c.y * d.x);
+  gl_FragColor = vec4(before / max(after, before * 0.16), 0.0, 0.0, 1.0);
+}
+`;
+
+const WATER_VS = /* glsl */`
+${WATER_GLSL}
+attribute vec3 aFace; attribute float aTop;
+varying vec3 vW; varying vec3 vFace;
+void main() {
+  vec3 p = position;
+  if (aTop > 0.5) p.y = WATER_Y + waterField(p.xz).x;
+  vW = p; vFace = aFace;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}
+`;
+const WATER_FS = /* glsl */`
+${WATER_GLSL}
+uniform sampler2D tScene; uniform sampler2D tDepth;
+uniform vec2 uRes; uniform mat4 uViewProj; uniform mat4 uInvViewProj;
+uniform samplerCube uEnvCube; uniform vec3 uToLight;
+uniform vec3 uAbsorb; uniform vec3 uScatter;
+varying vec3 vW; varying vec3 vFace;
+
+vec3 worldAt(vec2 uv) {
+  float d = texture2D(tDepth, uv).x;
+  vec4 p = uInvViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+  return p.xyz / p.w;
+}
+vec2 toUV(vec3 p) {
+  vec4 c = uViewProj * vec4(p, 1.0);
+  return c.xy / max(c.w, 1e-4) * 0.5 + 0.5;
+}
+float boxExit(vec3 ro, vec3 rd) {
+  vec3 inv = 1.0 / rd;
+  vec3 t1 = (vec3(-IN_X, FLOOR_Y, -IN_Z) - ro) * inv;
+  vec3 t2 = (vec3(IN_X, WATER_Y, IN_Z) - ro) * inv;
+  vec3 tm = max(t1, t2);
+  return max(min(min(tm.x, tm.y), tm.z), 0.0);
+}
+vec3 absorbed(vec3 col, float len) {
+  vec3 T = exp(-uAbsorb * len);
+  return col * T + uScatter * (1.0 - T);
+}
+// Выборка сцены по преломлённому лучу без артефактов у краёв и на перепадах глубины
+vec3 sampleScene(vec2 uv, vec2 wanted, float entry, out float dist) {
+  vec2 e = smoothstep(vec2(0.0), vec2(0.04), wanted) * smoothstep(vec2(0.0), vec2(0.04), 1.0 - wanted);
+  vec2 s = mix(uv, wanted, e.x * e.y);
+  vec3 p = worldAt(s);
+  if (length(p - cameraPosition) < entry - 0.03) { s = uv; p = worldAt(uv); }
+  dist = length(p - cameraPosition);
+  return texture2D(tScene, s).rgb;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 toP = vW - cameraPosition;
+  float entry = length(toP);
+  vec3 V = toP / entry;
+  float pxY = max(fwidth(vW.y), 0.0015);
+  vec3 scenePoint = worldAt(uv);
+  float sceneDist = length(scenePoint - cameraPosition);
+  if (sceneDist < entry - 0.02) discard;
+
+  bool isTop = vFace.y > 0.5;
+  vec3 N = vFace;
+  vec3 wf = vec3(0.0);
+  if (isTop) {
+    wf = waterField(vW.xz);
+    N = normalize(vec3(-wf.y, 1.0, -wf.z));
+    float nv = dot(N, V);
+    if (nv > -0.03) N = normalize(N - V * (nv + 0.03));
+  }
+
+  float tBox = boxExit(vW + V * 0.001, V);
+  float travel = clamp(sceneDist - entry, 0.0, tBox);
+  vec3 target = vW + V * travel;
+  vec3 R1 = refract(V, N, 0.7502);
+  vec3 R0 = refract(V, vFace, 0.7502);
+  // сверху — искажение волнами; сбоку — лёгкий сдвиг преломления плоского стекла
+  vec3 off = isTop ? (R1 - R0) * min(travel, 3.6) * 2.1 : (R0 - V) * travel * 0.11;
+  float dist;
+  vec3 col = sampleScene(uv, toUV(target + off), entry, dist);
+  col = absorbed(col, clamp(dist - entry, 0.0, tBox));
+  float cosV = clamp(dot(-V, N), 0.0, 1.0);
+
+  if (isTop) {
+    float F = 0.02 + 0.98 * pow(1.0 - cosV, 5.0);
+    vec3 R = reflect(V, N);
+    R.y = abs(R.y);
+    vec3 refl = textureCube(uEnvCube, R).rgb;
+    col = mix(col, refl, clamp(F * 1.35 + 0.012, 0.0, 1.0));
+    float glint = pow(max(dot(R, uToLight), 0.0), 420.0);
+    col += vec3(1.0, 0.95, 0.86) * glint * 2.6;
+    col += vec3(0.012, 0.045, 0.058) * smoothstep(0.025, 0.14, length(wf.yz));
+    float dw = min(IN_X - abs(vW.x), IN_Z - abs(vW.z));
+    col *= 1.0 - 0.3 * exp(-pow((dw - 0.055) / 0.028, 2.0));
+    col += vec3(0.11, 0.25, 0.28) * exp(-max(dw, 0.0) * 70.0);
+  } else {
+    // Взгляд снизу на поверхность: полное внутреннее отражение, как в настоящем аквариуме
+    if (V.y > 0.0) {
+      float tTop = (WATER_Y - vW.y) / V.y;
+      vec3 ps = vW + V * tTop;
+      if (tTop < sceneDist - entry && abs(ps.x) < IN_X && abs(ps.z) < IN_Z) {
+        vec3 s = waterField(ps.xz);
+        vec3 Nd = normalize(vec3(s.y * 1.3, -1.0, s.z * 1.3));
+        float cosI = clamp(-dot(V, Nd), 0.0, 1.0);
+        vec3 Rr = reflect(V, Nd);
+        float len = min(boxExit(ps - vec3(0.0, 0.003, 0.0), Rr), 2.8);
+        float d2;
+        vec3 mirrored = sampleScene(uv, toUV(ps + Rr * len), entry, d2);
+        mirrored = absorbed(mirrored, tTop + len) * 0.92 + vec3(0.006, 0.030, 0.036);
+        float k = smoothstep(0.665, 0.76, cosI);       // критический угол: cos ≈ 0.66
+        vec3 outside = col;
+        if (k > 0.0) {
+          vec3 T = refract(V, Nd, 1.333);
+          if (dot(T, T) > 0.5) outside = col * 0.7 + textureCube(uEnvCube, T).rgb * 0.55;
+        }
+        col = mix(mirrored, outside, k);
+        col += vec3(0.02, 0.08, 0.09) * smoothstep(0.02, 0.1, length(s.yz));
+      }
+    }
+    // ватерлиния и мениск вдоль стекла
+    if (vW.y > WATER_Y - 0.2) {
+      float below = WATER_Y + waterField(vW.xz).x - vW.y;
+      float line = 1.0 - smoothstep(0.004, 0.009 + pxY * 1.4, abs(below - 0.007));
+      col *= 1.0 - 0.34 * exp(-pow((below - 0.034) / (0.012 + pxY), 2.0));
+      col += vec3(0.24, 0.47, 0.52) * line;
+    }
+    float F = 0.02 + 0.6 * pow(1.0 - cosV, 5.0);
+    col = mix(col, textureCube(uEnvCube, reflect(V, N)).rgb, F * 0.3);
+  }
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+// Замкнутый объём воды: поверхность-сетка и четыре боковые грани с волнистым верхним краем
+function makeWaterGeometry() {
+  const pos = [], face = [], top = [], index = [];
+  const grid = (nu, nv, fn, normal) => {
+    const base = pos.length / 3;
+    for (let j = 0; j <= nv; j++) {
+      for (let i = 0; i <= nu; i++) {
+        const [x, y, z, t] = fn(i / nu, j / nv);
+        pos.push(x, y, z); face.push(...normal); top.push(t);
+      }
+    }
+    for (let j = 0; j < nv; j++) {
+      for (let i = 0; i < nu; i++) {
+        const a = base + j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1;
+        index.push(a, b, d, a, d, c);
+      }
+    }
+  };
+  const X = IN.x, Z = IN.z, F = IN.floor, H = WATER_Y;
+  grid(160, 82, (u, v) => [lerp(-X, X, u), H, lerp(Z, -Z, v), 1], [0, 1, 0]);
+  grid(160, 1, (u, v) => [lerp(-X, X, u), v ? H : F, Z, v], [0, 0, 1]);
+  grid(160, 1, (u, v) => [lerp(X, -X, u), v ? H : F, -Z, v], [0, 0, -1]);
+  grid(82, 1, (u, v) => [X, v ? H : F, lerp(Z, -Z, u), v], [1, 0, 0]);
+  grid(82, 1, (u, v) => [-X, v ? H : F, lerp(-Z, Z, u), v], [-1, 0, 0]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aFace', new THREE.Float32BufferAttribute(face, 3));
+  g.setAttribute('aTop', new THREE.Float32BufferAttribute(top, 1));
+  g.setIndex(index);
+  return g;
+}
+
+function createOptics(env, overlay) {
+  const causticRT = new THREE.WebGLRenderTarget(768, 384, { type: THREE.HalfFloatType, depthBuffer: false });
+  SHARED.uCaustics.value = causticRT.texture;
+  const causticScene = new THREE.Scene();
+  const causticGrid = new THREE.Mesh(new THREE.PlaneGeometry(10.4, 6.6, 264, 168), new THREE.ShaderMaterial({
+    uniforms: { uTime: SHARED.uTime, uRipples: SHARED.uRipples, uPlume: SHARED.uPlume, uToLight: SHARED.uToLight, uLightRefr: SHARED.uLightRefr },
+    vertexShader: CAUSTIC_VS, fragmentShader: CAUSTIC_FS,
+    blending: THREE.AdditiveBlending, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+  }));
+  causticGrid.frustumCulled = false;
+  causticScene.add(causticGrid);
+  const flatCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+  const sceneRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
+  sceneRT.depthTexture = new THREE.DepthTexture(4, 4, THREE.FloatType);
+  const compositeRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
+
+  const screen = {
+    uRes: { value: new THREE.Vector2(4, 4) },
+    tScene: { value: sceneRT.texture },
+    tDepth: { value: sceneRT.depthTexture },
+    uViewProj: { value: new THREE.Matrix4() },
+    uInvViewProj: { value: new THREE.Matrix4() },
+  };
+
+  const quadVS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+  const copy = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: { tScene: screen.tScene, tDepth: screen.tDepth },
+    vertexShader: quadVS,
+    fragmentShader: 'uniform sampler2D tScene; uniform sampler2D tDepth; varying vec2 vUv; void main(){ gl_FragColor = texture2D(tScene, vUv); gl_FragDepth = texture2D(tDepth, vUv).x; }',
+    depthFunc: THREE.AlwaysDepth, depthWrite: true,
+  }));
+  copy.frustumCulled = false;
+  copy.renderOrder = -100;
+  overlay.add(copy);
+
+  const water = new THREE.Mesh(makeWaterGeometry(), new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: SHARED.uTime, uRipples: SHARED.uRipples, uPlume: SHARED.uPlume, uToLight: SHARED.uToLight,
+      uEnvCube: { value: env.cube }, ...screen,
+      uAbsorb: { value: V3(0.058, 0.021, 0.015) },
+      uScatter: { value: new THREE.Color(0x0b3742) },
+    },
+    vertexShader: WATER_VS, fragmentShader: WATER_FS, depthWrite: false, transparent: false,
+  }));
+  water.name = 'water';
+  water.frustumCulled = false;
+  water.renderOrder = -50;
+  overlay.add(water);
+
+  const outputScene = new THREE.Scene();
+  outputScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: { tColor: { value: compositeRT.texture } },
+    vertexShader: quadVS,
+    fragmentShader: /* glsl */`
+      uniform sampler2D tColor; varying vec2 vUv;
+      void main() {
+        vec3 c = texture2D(tColor, vUv).rgb;
+        c *= 1.0 - 0.30 * smoothstep(0.28, 0.78, length(vUv - 0.5));
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        gl_FragColor.rgb += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+      }`,
+    depthTest: false, depthWrite: false,
+  })));
+
+  return {
+    sceneRT, compositeRT, causticRT, screen, outputScene, water, causticScene, flatCam,
+    setSamples(n) {                                          // сглаживание буферов — одна из ступеней качества
+      for (const rt of [sceneRT, compositeRT]) { rt.samples = n; rt.dispose(); }
+    },
+    setSize(w, h) {
+      sceneRT.setSize(w, h);
+      compositeRT.setSize(w, h);
+      screen.uRes.value.set(w, h);
+    },
+    updateCamera(camera) {
+      screen.uViewProj.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      screen.uInvViewProj.value.copy(screen.uViewProj.value).invert();
+    },
+  };
+}
+
+/* ========================= 6a. Фильтр: чёрная губка с эрлифтом ========================= */
+function createFilter() {
+  const group = new THREE.Group();
+  group.name = 'sponge-filter';
+  const fx = 3.15, fz = -1.38;
+  const y0 = substrateHeight(fx, fz) + 0.015;
+  const plastic = patchMaterial(new THREE.MeshStandardMaterial({ color: 0x1c2127, roughness: 0.24, metalness: 0.2 }),
+    { key: 'plastic', caustics: 0.3 });
+  const sponge = patchMaterial(new THREE.MeshStandardMaterial({ color: 0x2b2d31, roughness: 0.9, metalness: 0 }), {
+    key: 'sponge', caustics: 0.55,
+    fragmentPars: 'float aqPore;',
+    colorCode: /* glsl */`
+      {
+        vec3 q = vAqPos * 34.0;
+        float a = vnoise(q), b = vnoise(q * 2.1 + 9.0);
+        aqPore = smoothstep(0.2, 0.55, a * 0.65 + b * 0.35);
+        diffuseColor.rgb *= 0.22 + 1.35 * aqPore;
+        diffuseColor.rgb += SRGB(0.16, 0.17, 0.19) * smoothstep(0.72, 0.9, b) * 0.5;
+      }`,
+    bumpCode: 'normal = aqBump(-vViewPosition, normal, aqPore, 0.012);',
+  });
+  const rubber = patchMaterial(new THREE.MeshStandardMaterial({ color: 0x23282b, roughness: 0.25, metalness: 0.05, transparent: true, opacity: 0.9 }),
+    { key: 'rubber', caustics: 0.2 });
+
+  const add = (geo, mat, x, y, z) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
+    return m;
+  };
+  const lathe = (profile, seg = 40) => new THREE.LatheGeometry(profile.map(p => new THREE.Vector2(p[0], p[1])), seg);
+
+  // утяжелённое основание
+  add(lathe([[0, 0], [0.36, 0], [0.385, 0.03], [0.375, 0.085], [0.33, 0.12], [0.2, 0.13], [0, 0.13]]), plastic, fx, y0 - 0.02, fz);
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * TAU;
+    add(new THREE.BoxGeometry(0.05, 0.035, 0.11), plastic, fx + Math.sin(a) * 0.34, y0 + 0.075, fz + Math.cos(a) * 0.34).rotation.y = a;
+  }
+  // губка с кольцевыми канавками
+  const profile = [[0, 0]];
+  const hs = 0.78;
+  for (let i = 0; i <= 120; i++) {
+    const t = i / 120, y = t * hs;
+    const groove = Math.pow(Math.max(0, Math.cos(t * TAU * 9)), 14);
+    const cap = Math.min(1, Math.min(t, 1 - t) * 14);
+    profile.push([0.27 * (0.86 + 0.14 * Math.sqrt(cap)) - groove * 0.032, y]);
+  }
+  profile.push([0, hs]);
+  add(lathe(profile, 56), sponge, fx, y0 + 0.1, fz);
+  // верхний воротник
+  add(lathe([[0, 0], [0.22, 0], [0.235, 0.03], [0.2, 0.07], [0.1, 0.09], [0.09, 0.16], [0, 0.16]]), plastic, fx, y0 + 0.1 + hs, fz);
+
+  // эрлифтная трубка и колено с соплом
+  const outletDir = V3(0, 0.22, 1).normalize();
+  const outlet = V3(fx, 2.16, -1.12);
+  const tubeCurve = new THREE.CatmullRomCurve3([
+    V3(fx, y0 + 1.0, fz), V3(fx, 1.75, fz), V3(fx, 1.99, fz + 0.015), V3(fx, 2.10, fz + 0.09),
+    V3(fx, 2.138, fz + 0.18), outlet.clone(),
+  ]);
+  add(new THREE.TubeGeometry(tubeCurve, 60, 0.068, 18, false), plastic, 0, 0, 0);
+  const ring = add(new THREE.TorusGeometry(0.068, 0.016, 10, 28), plastic, outlet.x, outlet.y, outlet.z);
+  ring.quaternion.setFromUnitVectors(V3(0, 0, 1), outletDir);
+  const hole = add(new THREE.CircleGeometry(0.056, 24), new THREE.MeshBasicMaterial({ color: 0x020203 }), outlet.x, outlet.y, outlet.z - 0.004);
+  hole.quaternion.copy(ring.quaternion);
+  hole.castShadow = false;
+  add(new THREE.CylinderGeometry(0.082, 0.082, 0.09, 24), plastic, fx, 1.55, fz);
+
+  // тонкий воздушный шланг: от штуцера вверх, через задний борт и вниз за аквариумом
+  add(new THREE.CylinderGeometry(0.035, 0.035, 0.11, 12), plastic, fx - 0.14, y0 + 1.04, fz - 0.02);
+  const airline = new THREE.CatmullRomCurve3([
+    V3(fx - 0.14, y0 + 1.09, fz - 0.02), V3(fx - 0.19, y0 + 1.32, fz - 0.12), V3(fx - 0.2, 2.2, -1.74),
+    V3(fx - 0.24, 3.5, -1.86), V3(fx - 0.25, 4.6, -1.85), V3(fx - 0.25, 5.06, -1.86),
+    V3(fx - 0.26, 5.16, -2.0), V3(fx - 0.27, 5.02, -2.11), V3(fx - 0.3, 3.4, -2.16),
+    V3(fx - 0.45, 1.2, -2.24), V3(fx - 0.6, -0.6, -2.42),
+  ], false, 'catmullrom', 0.35);
+  const hoseMat = new THREE.MeshStandardMaterial({ color: 0x1d252a, roughness: 0.28, metalness: 0.0 });
+  const hose = add(new THREE.TubeGeometry(airline, 150, 0.022, 10, false), hoseMat, 0, 0, 0);
+
+  // присоски на задней стенке и кронштейны
+  for (const [y, len] of [[y0 + 0.55, -1.38 - (-IN.z)], [1.55, -1.38 - (-IN.z)]]) {
+    for (const s of y < 1.2 ? [-0.17, 0.17] : [0]) {
+      add(new THREE.BoxGeometry(0.045, 0.05, len - 0.02), plastic, fx + s, y, fz - len / 2);
+      const cup = add(lathe([[0, 0], [0.105, 0], [0.1, 0.012], [0.055, 0.035], [0.024, 0.05], [0.024, 0.085], [0, 0.085]], 28), rubber, fx + s, y, -IN.z + 0.004);
+      cup.rotation.x = Math.PI / 2;
+    }
+  }
+
+  const colliders = [
+    { type: 'cyl', x: fx, z: fz, r: 0.42, y0: 0, y1: y0 + 1.08 },
+    { type: 'cyl', x: fx, z: -1.3, r: 0.2, y0: y0 + 1.0, y1: 2.28 },
+  ];
+  return { group, outlet: outlet.clone().addScaledVector(outletDir, 0.03), colliders };
+}
+
+/* ========================= 6b. Пузыри, круги на воде и взвесь ========================= */
+let rippleSlot = 0;
+function addRipple(x, z, strength) {
+  const t = SHARED.uTime.value, list = SHARED.uRipples.value;
+  for (const r of list) {            // близкие по месту и времени удары объединяем в один круг
+    if (t - r.z < 0.14 && Math.hypot(r.x - x, r.y - z) < 0.2) { r.w = Math.min(r.w + strength * 0.35, 0.011); return; }
+  }
+  list[rippleSlot].set(x, z, t, strength);
+  rippleSlot = (rippleSlot + 1) % list.length;
+}
+
+const BUBBLE_VS = /* glsl */`
+${WATER_GLSL}
+uniform vec2 uRes;
+varying vec3 vW; varying vec3 vN; varying float vRadiusPx;
+void main() {
+  vec3 center = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  float radius = length(instanceMatrix[0].xyz);
+  vec3 offset = vec3(0.0);
+  // сверху пузыри видны сквозь волны — смещаем их так же, как остальную сцену под водой
+  if (cameraPosition.y > WATER_Y + 0.02) {
+    vec3 d = center - cameraPosition;
+    float t = (WATER_Y - cameraPosition.y) / d.y;
+    if (t > 0.0 && t < 1.0) {
+      vec3 h = cameraPosition + d * t;
+      if (abs(h.x) < IN_X && abs(h.z) < IN_Z) {
+        vec3 f = waterField(h.xz);
+        vec3 V = normalize(d);
+        vec3 r1 = refract(V, normalize(vec3(-f.y, 1.0, -f.z)), 0.7502);
+        vec3 r0 = refract(V, vec3(0.0, 1.0, 0.0), 0.7502);
+        offset = -(r1 - r0) * min(length(center - h), 3.6) * 2.1;
+      }
+    }
+  }
+  vec3 wp = (instanceMatrix * vec4(position, 1.0)).xyz + offset;
+  vW = wp;
+  vN = normalize(position);
+  vec4 mv = viewMatrix * vec4(wp, 1.0);
+  vRadiusPx = radius * projectionMatrix[1][1] * uRes.y * 0.5 / max(-mv.z, 0.1);
+  gl_Position = projectionMatrix * mv;
+}
+`;
+const BUBBLE_FS = /* glsl */`
+uniform sampler2D tScene; uniform vec2 uRes; uniform vec3 uToLight; uniform vec3 uAbsorb;
+varying vec3 vW; varying vec3 vN; varying float vRadiusPx;
+void main() {
+  vec3 V = normalize(cameraPosition - vW);
+  vec3 N = normalize(vN);
+  float nv = clamp(dot(N, V), 0.0, 1.0);
+  float rim = pow(1.0 - nv, 2.0);
+  vec2 bend = normalize(mat3(viewMatrix) * N).xy;
+  // пузырёк — маленькая рассеивающая линза: фон в нём сжат и перевёрнут
+  vec3 through = texture2D(tScene, gl_FragCoord.xy / uRes - bend * vRadiusPx * 1.3 / uRes).rgb;
+  vec3 col = through * (1.0 - 0.35 * smoothstep(0.55, 0.95, 1.0 - nv));
+  col += vec3(0.55, 0.82, 0.92) * rim * 0.62;
+  vec3 R = reflect(-V, N);
+  col += vec3(1.0, 0.98, 0.95) * pow(max(dot(R, uToLight), 0.0), 38.0) * 2.4;       // верхний блик
+  col += vec3(0.5, 0.85, 0.95) * pow(max(dot(N, normalize(-uToLight + V)), 0.0), 26.0) * 0.55; // нижний полумесяц
+  // поглощение водой на пути от стенки до пузыря
+  vec3 rd = -V;
+  vec3 inv = 1.0 / rd;
+  vec3 t1 = (vec3(-3.92, 0.08, -1.92) - cameraPosition) * inv, t2 = (vec3(3.92, 4.55, 1.92) - cameraPosition) * inv;
+  vec3 tn = min(t1, t2);
+  float path = max(length(vW - cameraPosition) - max(max(tn.x, tn.y), tn.z), 0.0);
+  col *= exp(-uAbsorb * path * 0.6);
+  gl_FragColor = vec4(col, 0.93);
+}
+`;
+
+function createBubbleSystem(optics, outlet) {
+  const MAX = 220, RATE = 16;
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: SHARED.uTime, uRipples: SHARED.uRipples, uPlume: SHARED.uPlume, uToLight: SHARED.uToLight,
+      tScene: optics.screen.tScene, uRes: optics.screen.uRes, uAbsorb: { value: V3(0.058, 0.021, 0.015) },
+    },
+    vertexShader: BUBBLE_VS, fragmentShader: BUBBLE_FS, transparent: true, depthWrite: false,
+  });
+  // общие вершины: волновое поле считается по одному разу на вершину, а не по шесть
+  const ball = new THREE.IcosahedronGeometry(1, 3);
+  ball.deleteAttribute('uv');
+  ball.deleteAttribute('normal');
+  const mesh = new THREE.InstancedMesh(mergeVertices(ball), mat, MAX);
+  mesh.name = 'bubbles';
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  const pool = Array.from({ length: MAX }, () => ({ alive: false, p: V3(), r0: 0, r: 0, vy: 0, phase: 0, freq: 0, age: 0, spread: 0 }));
+  const M = new THREE.Matrix4(), cur = V3();
+  let timer = 0;
+
+  function spawn() {
+    const b = pool.find(q => !q.alive);
+    if (!b) return;
+    b.alive = true;
+    b.p.set(outlet.x + rr(-0.028, 0.028), outlet.y + rr(-0.01, 0.03), outlet.z + rr(-0.02, 0.025));
+    b.r0 = rand() < 0.09 ? rr(0.042, 0.064) : rr(0.013, 0.033);
+    b.r = b.r0;
+    b.vy = rr(0.12, 0.28);
+    b.phase = rr(0, TAU);
+    b.freq = rr(5, 9.5);
+    b.spread = rr(0, TAU);
+    b.age = 0;
+  }
+
+  return {
+    mesh, pool,
+    update(dt, t) {
+      timer -= dt;
+      while (timer <= 0) {
+        spawn();
+        if (rand() < 0.1) spawn();                        // иногда пузыри выходят парой
+        timer += (0.35 + -Math.log(1 - rand() * 0.98) * 0.65) / RATE;
+      }
+      let n = 0;
+      for (const b of pool) {
+        if (!b.alive) continue;
+        b.age += dt;
+        const prog = clamp((b.p.y - outlet.y) / (WATER_Y - outlet.y), 0, 1);
+        const terminal = 0.42 + b.r0 * 11.5;
+        b.vy += (terminal - b.vy) * kExp(3.2, dt);
+        currentAt(b.p.x, b.p.y, b.p.z, t, cur);
+        const wob = 0.1 + b.r0 * 1.4;
+        b.p.x += (cur.x + Math.sin(b.age * b.freq + b.phase) * wob + Math.cos(b.spread) * 0.11 * prog) * dt;
+        b.p.z += (cur.z + Math.cos(b.age * b.freq * 0.83 + b.phase * 1.7) * wob + Math.sin(b.spread) * 0.11 * prog) * dt;
+        b.p.y += (b.vy + cur.y * 0.35) * dt;
+        b.r = b.r0 * (1 + 0.12 * prog);                   // чуть расширяются при всплытии
+        b.p.x = clamp(b.p.x, -IN.x + 0.07, IN.x - 0.07);
+        b.p.z = clamp(b.p.z, -IN.z + 0.07, IN.z - 0.07);
+        if (b.p.y + b.r * 0.6 >= waterHeight(b.p.x, b.p.z, t)) {
+          b.alive = false;
+          addRipple(b.p.x, b.p.z, 0.0022 + b.r * 0.085);
+          continue;
+        }
+        const s = 1 + Math.sin(b.age * 21 + b.phase) * 0.05 * Math.min(1, b.r / 0.03);
+        M.makeScale(b.r * s, b.r / s, b.r * s).setPosition(b.p);
+        mesh.setMatrixAt(n++, M);
+      }
+      mesh.count = n;
+      mesh.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
+
+// Редкая лёгкая взвесь, показывающая глубину и течение
+function createParticles(count = 240) {
+  const pos = new Float32Array(count * 3), size = new Float32Array(count), phase = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    pos.set([rr(-IN.x + 0.1, IN.x - 0.1), rr(0.55, 4.4), rr(-IN.z + 0.1, IN.z - 0.1)], i * 3);
+    size[i] = rr(0.008, 0.022) * (rand() < 0.06 ? 1.7 : 1);
+    phase[i] = rr(0, TAU);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+  const uScale = { value: 800 };
+  const points = new THREE.Points(geo, new THREE.ShaderMaterial({
+    uniforms: { uScale },
+    vertexShader: 'attribute float aSize; uniform float uScale; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = max(aSize * uScale / -mv.z, 1.0); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'void main(){ float d = length(gl_PointCoord - 0.5); float a = (1.0 - smoothstep(0.12, 0.5, d)) * 0.22; if (a < 0.01) discard; gl_FragColor = vec4(0.55, 0.72, 0.7, a); }',
+    transparent: true, depthWrite: false,
+  }));
+  points.name = 'suspended-particles';
+  points.frustumCulled = false;
+  const cur = V3();
+  return {
+    points, uScale,
+    update(dt, t) {
+      for (let i = 0; i < count; i++) {
+        const k = i * 3, ph = phase[i];
+        currentAt(pos[k], pos[k + 1], pos[k + 2], t, cur);
+        pos[k] += (cur.x + Math.sin(t * 0.53 + ph) * 0.012) * dt;
+        pos[k + 1] += (cur.y * 0.6 + Math.sin(t * 0.41 + ph * 2.0) * 0.009 - 0.004) * dt;
+        pos[k + 2] += (cur.z + Math.cos(t * 0.47 + ph) * 0.012) * dt;
+        if (pos[k] < -IN.x + 0.08) pos[k] = IN.x - 0.1; else if (pos[k] > IN.x - 0.08) pos[k] = -IN.x + 0.1;
+        if (pos[k + 1] < 0.45) pos[k + 1] = 4.4; else if (pos[k + 1] > 4.46) pos[k + 1] = 0.5;
+        if (pos[k + 2] < -IN.z + 0.08) pos[k + 2] = IN.z - 0.1; else if (pos[k + 2] > IN.z - 0.08) pos[k + 2] = -IN.z + 0.1;
+      }
+      geo.attributes.position.needsUpdate = true;
+    },
+  };
+}
+
+/* ========================= 7. Грунт и галька ========================= */
+const MOUNDS = [        // [x, z, радиус, высота] — холмики у замка и корней растений
+  [-0.45, -0.9, 1.3, 0.05], [-3.25, -1.25, 0.65, 0.08], [-2.35, 0.55, 0.55, 0.03],
+  [1.5, -1.12, 0.55, 0.05], [3.1, 0.62, 0.6, 0.06],
+];
+// Упрощённая поверхность дна: по ней ходят краб и улитка
+function substrateHeight(x, z) {
+  const back = clamp((1.2 - z) / 3.0, 0, 1);
+  let h = 0.23 + 0.27 * back * back * (3 - 2 * back);
+  h += 0.035 * noise3(x * 1.4, 0.3, z * 1.4) + 0.012 * noise3(x * 3.7, 1.7, z * 3.7);
+  for (const [mx, mz, r, a] of MOUNDS) {
+    const d2 = ((x - mx) ** 2 + (z - mz) ** 2) / (r * r);
+    if (d2 < 4) h += a * Math.exp(-d2 * 2);
+  }
+  return h;
+}
+const PEBBLE_TOP = 0.065;
+const groundHeight = (x, z) => substrateHeight(x, z) + PEBBLE_TOP;
+
+function makePebbleGeometry(seed, rough = 0.24, flat = 0.64, segments = 16) {
+  let g = new THREE.SphereGeometry(1, segments, Math.round(segments * 0.7));
+  g.deleteAttribute('uv');
+  g.deleteAttribute('normal');
+  g = mergeVertices(g);
+  const p = g.attributes.position, colors = [];
+  const v = V3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const k = 1 + rough * noise3(v.x * 1.25 + seed, v.y * 1.25 - seed, v.z * 1.25 + seed * 2)
+                + rough * 0.4 * noise3(v.x * 2.9 - seed, v.y * 2.9, v.z * 2.9 + seed);
+    v.multiplyScalar(k);
+    v.y *= flat;
+    p.setXYZ(i, v.x, v.y, v.z);
+    const ao = lerp(0.34, 1.0, smooth(v.y / flat, -0.7, 0.45));     // нижняя часть камня в тени
+    colors.push(ao, ao, ao);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+function createSubstrate() {
+  const group = new THREE.Group();
+  group.name = 'substrate';
+  // сплошной слой мелкого гравия под камнями
+  const nx = 130, nz = 66;
+  const bed = new THREE.PlaneGeometry(IN.x * 2, IN.z * 2, nx, nz);
+  bed.rotateX(-Math.PI / 2);
+  const p = bed.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setY(i, substrateHeight(p.getX(i), p.getZ(i)) - 0.028);
+  bed.computeVertexNormals();
+  const gravelMat = makeStoneMaterial({ key: 'gravel', color: 0x4a3f33, grain: 2.6, caustics: 0.85, bump: 0.02 });
+  const bedMesh = new THREE.Mesh(bed, gravelMat);
+  bedMesh.receiveShadow = true;
+  group.add(bedMesh);
+  // боковой срез грунта, видимый сквозь стекло
+  const skirtPos = [], skirtIdx = [];
+  const edge = (from, to, n) => {
+    const base = skirtPos.length / 3;
+    for (let i = 0; i <= n; i++) {
+      const x = lerp(from[0], to[0], i / n), z = lerp(from[1], to[1], i / n);
+      skirtPos.push(x, IN.floor, z, x, substrateHeight(x, z) - 0.028, z);
+    }
+    for (let i = 0; i < n; i++) {
+      const a = base + i * 2;
+      skirtIdx.push(a, a + 2, a + 3, a, a + 3, a + 1);
+    }
+  };
+  const X = IN.x - 0.004, Z = IN.z - 0.004;
+  edge([-X, Z], [X, Z], 130); edge([X, Z], [X, -Z], 66); edge([X, -Z], [-X, -Z], 130); edge([-X, -Z], [-X, Z], 66);
+  const skirt = new THREE.BufferGeometry();
+  skirt.setAttribute('position', new THREE.Float32BufferAttribute(skirtPos, 3));
+  skirt.setIndex(skirtIdx);
+  skirt.computeVertexNormals();
+  group.add(new THREE.Mesh(skirt, gravelMat));
+  return group;
+}
+
+const PEBBLE_PALETTE = [
+  [0xb39a76, 0.27], [0x6c7a83, 0.23], [0x3a3f44, 0.17], [0x74593f, 0.19], [0xdacfb8, 0.09], [0x948a7d, 0.05],
+];
+function pebbleColor() {
+  let r = rand();
+  for (const [hex, w] of PEBBLE_PALETTE) {
+    if ((r -= w) <= 0) return new THREE.Color(hex).multiplyScalar(rr(0.84, 1.12));
+  }
+  return new THREE.Color(PEBBLE_PALETTE[0][0]);
+}
+
+// Плотный слой гальки: инстансы пяти разных форм
+function createPebbles() {
+  const list = [];
+  const euler = new THREE.Euler(), q = new THREE.Quaternion();
+  const put = (x, y, z, r, tilt = 0.32) => {
+    if (list.length >= 690) return;
+    euler.set(rr(-tilt, tilt), rr(0, TAU), rr(-tilt, tilt));
+    q.setFromEuler(euler);
+    list.push({ m: new THREE.Matrix4().compose(V3(x, y, z), q.clone(), V3(r * rr(0.88, 1.18), r * rr(0.8, 1.1), r * rr(0.88, 1.15))), c: pebbleColor() });
+  };
+  const inPassage = (x, z) => Math.abs(x + 0.45) < 0.3 && z > -1.4 && z < -0.45;
+  // основной слой
+  const step = 0.238;
+  for (let x = -IN.x + 0.13; x < IN.x - 0.08; x += step) {
+    for (let z = -IN.z + 0.13; z < IN.z - 0.08; z += step) {
+      const px = clamp(x + rr(-0.085, 0.085), -IN.x + 0.12, IN.x - 0.12);
+      const pz = clamp(z + rr(-0.085, 0.085), -IN.z + 0.12, IN.z - 0.12);
+      let r = rr(0.104, 0.164);
+      if (rand() < 0.08) r *= 1.25;
+      if (inPassage(px, pz)) r *= 0.5;
+      put(px, substrateHeight(px, pz) + r * 0.08, pz, r);
+    }
+  }
+  // мелочь в просветах
+  for (let i = 0; i < 55; i++) {
+    const x = rr(-IN.x + 0.1, IN.x - 0.1), z = rr(-IN.z + 0.1, IN.z - 0.1);
+    put(x, substrateHeight(x, z) + 0.025, z, rr(0.045, 0.068), 0.8);
+  }
+  // камни, прижатые к стёклам, — видимый «разрез» грунта
+  const column = (x, z) => {
+    const h = substrateHeight(x, z) - 0.04;
+    for (let y = IN.floor + 0.05; y < h; y += 0.105) put(x + rr(-0.03, 0.03), y + rr(-0.015, 0.02), z, rr(0.07, 0.098), 0.25);
+  };
+  for (let x = -IN.x + 0.1; x < IN.x - 0.05; x += 0.168) column(x, IN.z - 0.095);
+  for (let z = -IN.z + 0.22; z < IN.z - 0.2; z += 0.215) { column(-IN.x + 0.095, z); column(IN.x - 0.095, z); }
+
+  const group = new THREE.Group();
+  group.name = 'pebbles';
+  const mat = makeStoneMaterial({ key: 'pebble', roughness: 0.74, caustics: 0.9, grain: 1.5, vertexColors: true, bump: 0.01 });
+  const variants = [1.7, 8.2, 15.9, 23.4, 31.1].map((s, i) => makePebbleGeometry(s, 0.2 + (i % 3) * 0.07, 0.58 + (i % 2) * 0.1, 12));
+  variants.forEach((geo, v) => {
+    const mine = list.filter((_, i) => i % variants.length === v);
+    const mesh = new THREE.InstancedMesh(geo, mat, mine.length);
+    mine.forEach((it, i) => { mesh.setMatrixAt(i, it.m); mesh.setColorAt(i, it.c); });
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  });
+  group.userData.count = list.length;
+  return group;
+}
+
+// Несколько крупных валунов как акценты композиции
+function createAccentStones() {
+  const group = new THREE.Group();
+  group.name = 'accent-stones';
+  const mat = makeStoneMaterial({ key: 'rock', roughness: 0.86, caustics: 0.8, moss: 0.25, mossBase: 0.3, grain: 0.9, vertexColors: true, bump: 0.03 });
+  const colliders = [];
+  const spots = [
+    [-1.55, -0.42, 0.29, 0x6f6a62], [0.98, 0.18, 0.21, 0x8a7a63], [-3.38, 0.92, 0.31, 0x5d676d],
+    [2.18, -0.62, 0.25, 0x77705f], [3.46, 1.52, 0.23, 0x6a6e70], [-1.95, -1.5, 0.3, 0x565c60],
+  ];
+  spots.forEach(([x, z, r, color], i) => {
+    const geo = makePebbleGeometry(41 + i * 5.3, 0.36, 0.76, 22);
+    const c = geo.attributes.color, col = new THREE.Color(color);
+    for (let k = 0; k < c.count; k++) c.setXYZ(k, c.getX(k) * col.r, c.getY(k) * col.g, c.getZ(k) * col.b);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, substrateHeight(x, z) + r * 0.28, z);
+    m.scale.set(r * 1.12, r, r);
+    m.rotation.y = rr(0, TAU);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
+    colliders.push({ type: 'sphere', x, y: m.position.y, z, r: r * 1.12 });
+  });
+  return { group, colliders };
+}
+
+/* ========================= 8. Замок ========================= */
+function makeBlockGeometry(seed, chipped) {
+  let g = new THREE.BoxGeometry(1, 1, 1, 4, 3, 3);
+  g.deleteAttribute('uv');
+  g.deleteAttribute('normal');
+  g = mergeVertices(g);
+  const p = g.attributes.position, v = V3(), c = V3(), d = V3();
+  const R = 0.13;
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    c.set(clamp(v.x, -0.5 + R, 0.5 - R), clamp(v.y, -0.5 + R, 0.5 - R), clamp(v.z, -0.5 + R, 0.5 - R));
+    d.subVectors(v, c);
+    if (d.lengthSq() > 1e-8) v.copy(c).add(d.setLength(R));            // скруглённые, «стёртые» рёбра
+    v.x += 0.05 * noise3(v.x * 2.4 + seed, v.y * 2.4, v.z * 2.4);
+    v.y += 0.06 * noise3(v.x * 2.4, v.y * 2.4 + seed, v.z * 2.4);
+    v.z += 0.08 * noise3(v.x * 2.4, v.y * 2.4, v.z * 2.4 + seed);
+    if (chipped) {                                                     // скол на одном углу
+      const k = 0.6 - v.distanceTo(d.set(0.5, 0.5, 0.5));
+      if (k > 0) v.multiplyScalar(1 - k * 0.55);
+    }
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createCastle() {
+  const group = new THREE.Group();
+  group.name = 'castle';
+  const cx = -0.45, cz = -0.9;
+  const g0 = substrateHeight(cx, cz) + 0.02;          // уровень грунта у замка
+  group.position.set(cx, g0, cz);
+
+  const stone = makeStoneMaterial({ key: 'castle', roughness: 0.9, caustics: 0.7, moss: 0.6, mossBase: g0, grain: 1.35, bump: 0.011 });
+  const mortar = makeStoneMaterial({ key: 'mortar', color: 0x655f55, roughness: 0.96, caustics: 0.55, moss: 0.6, mossBase: g0, grain: 2.0 });
+  const inner = makeStoneMaterial({ key: 'passage', color: 0x3d3a34, roughness: 0.95, caustics: 0.25, moss: 0.5, mossBase: g0, grain: 2.0 });
+  inner.side = THREE.DoubleSide;
+  const slate = makeStoneMaterial({ key: 'slate', roughness: 0.55, caustics: 0.55, grain: 2.4, bump: 0.008 });
+  const dark = new THREE.MeshBasicMaterial({ color: 0x030406 });
+
+  const STONE = [0xaaa08c, 0x9a9284, 0xb4a993, 0x8d867a, 0xa59b8c, 0x97917f];
+  const SLATE = [0x52606a, 0x465660, 0x5f6a70, 0x3f4c57];
+  const blocks = [[], [], [], []], tiles = [];
+  const euler = new THREE.Euler(), quat = new THREE.Quaternion(), mtx = new THREE.Matrix4();
+  const stoneColor = list => new THREE.Color(pick(list)).multiplyScalar(rr(0.86, 1.1));
+
+  const block = (x, y, z, sx, sy, sz, ry = 0, rz = 0, colorList = STONE) => {
+    euler.set(rr(-0.025, 0.025), ry + rr(-0.035, 0.035), rz + rr(-0.025, 0.025), 'YXZ');
+    mtx.compose(V3(x, y, z), quat.setFromEuler(euler), V3(sx * rr(0.97, 1.02), sy * rr(0.94, 1.04), sz * rr(0.88, 1.16)));
+    const variant = rand() < 0.11 ? 3 : Math.floor(rand() * 3);
+    blocks[variant].push({ m: mtx.clone(), c: stoneColor(colorList) });
+  };
+  const add = (geo, mat, x = 0, y = 0, z = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
+    return m;
+  };
+
+  const ROW = 0.096;
+
+  // --- окно: тёмная ниша с каменным обрамлением на поверхности башни или стены
+  function windowNiche(px, py, pz, yaw, hw, hh) {
+    const rad = V3(Math.sin(yaw), 0, Math.cos(yaw)), tan = V3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const at = (s, y, out) => V3(px, y, pz).addScaledVector(tan, s).addScaledVector(rad, out);
+    const rect = add(new THREE.PlaneGeometry(hw * 2, hh * 2), dark);
+    rect.position.copy(at(0, py, -0.012)); rect.rotation.y = yaw; rect.castShadow = false;
+    const arc = add(new THREE.CircleGeometry(hw, 16, 0, Math.PI), dark);
+    arc.position.copy(at(0, py + hh, -0.012)); arc.rotation.y = yaw; arc.castShadow = false;
+    for (const s of [-1, 1]) {
+      for (let k = 0; k < 2; k++) {
+        const p = at(s * (hw + 0.022), py - hh / 2 + k * hh, 0.006);
+        block(p.x, p.y, p.z, 0.042, hh * 0.98, 0.06, yaw);
+      }
+    }
+    for (let k = 0; k < 4; k++) {
+      const a = (k + 0.5) / 4 * Math.PI;
+      const p = at(Math.cos(a) * (hw + 0.022), py + hh + Math.sin(a) * (hw + 0.022), 0.006);
+      block(p.x, p.y, p.z, (hw + 0.022) * 0.78, 0.042, 0.06, yaw, a - Math.PI / 2);
+    }
+    const sill = at(0, py - hh - 0.018, 0.022);
+    block(sill.x, sill.y, sill.z, hw * 2 + 0.085, 0.034, 0.08, yaw);
+  }
+
+  // --- круглая башня из кладки
+  function tower(tx, tz, r, h, windows, crenels) {
+    const wins = windows.map(([a, y, hw, hh]) => ({ a, y, hw, hh }));
+    for (let i = 0, y = -0.16 + ROW / 2; y + ROW / 2 <= h + 0.045; i++, y += ROW) {
+      const n = Math.max(9, Math.round(TAU * r / 0.16));
+      for (let j = 0; j < n; j++) {
+        const a = (j + (i % 2) * 0.5) / n * TAU;
+        if (wins.some(w => Math.abs(shortestAngle(a, w.a)) * r < w.hw + 0.07 && y > w.y - w.hh - 0.06 && y < w.y + w.hh + w.hw + 0.06)) continue;
+        block(tx + Math.sin(a) * (r - 0.022), y, tz + Math.cos(a) * (r - 0.022), TAU * r / n * 0.95, ROW * 0.9, 0.072, a);
+      }
+    }
+    add(new THREE.CylinderGeometry(r - 0.036, r - 0.03, h + 0.16, 28), mortar, tx, (h - 0.16) / 2, tz);
+    // выступающий карниз и площадка
+    const n = Math.round(TAU * (r + 0.03) / 0.13);
+    for (let j = 0; j < n; j++) {
+      const a = j / n * TAU;
+      block(tx + Math.sin(a) * r, h + 0.028, tz + Math.cos(a) * r, TAU * r / n * 0.98, 0.066, 0.11, a);
+    }
+    add(new THREE.CylinderGeometry(r + 0.02, r + 0.02, 0.05, 28), mortar, tx, h + 0.035, tz);
+    for (const w of wins) windowNiche(tx + Math.sin(w.a) * (r + 0.004), w.y, tz + Math.cos(w.a) * (r + 0.004), w.a, w.hw, w.hh);
+    if (crenels) {
+      const m = Math.round(TAU * r / 0.2);
+      for (let j = 0; j < m; j++) {
+        if (j === crenels.broken) continue;
+        const a = (j + 0.25) / m * TAU;
+        const hh = j === crenels.broken + 1 ? 0.07 : 0.125;
+        block(tx + Math.sin(a) * r, h + 0.06 + hh / 2, tz + Math.cos(a) * r, TAU * r / m * 0.56, hh, 0.085, a);
+      }
+    }
+  }
+
+  // --- конусная крыша из черепицы
+  function roof(tx, tz, y, R, H) {
+    add(new THREE.ConeGeometry(R - 0.03, H - 0.03, 28, 1, true), mortar, tx, y + (H - 0.03) / 2, tz);
+    const slant = Math.hypot(R, H), phi = Math.atan2(H, R), rows = Math.round(slant / 0.065);
+    const T = V3(), D = V3(), N = V3();
+    for (let k = 0; k < rows; k++) {
+      const t = k / rows, radius = R * (1 - t);
+      const n = Math.max(5, Math.round(TAU * radius / 0.072));
+      for (let j = 0; j < n; j++) {
+        const a = (j + (k % 2) * 0.5) / n * TAU;
+        T.set(Math.cos(a), 0, -Math.sin(a));
+        D.set(Math.sin(a) * Math.cos(phi), -Math.sin(phi), Math.cos(a) * Math.cos(phi));
+        N.crossVectors(D, T);
+        const pos = V3(Math.sin(a) * radius, t * H, Math.cos(a) * radius).add(V3(tx, y, tz)).addScaledVector(N, 0.006);
+        mtx.makeBasis(T, N, D).scale(V3(TAU * radius / n * 0.94, 0.016, slant / rows * 1.55)).setPosition(pos);
+        tiles.push({ m: mtx.clone(), c: stoneColor(SLATE) });
+      }
+    }
+    add(new THREE.SphereGeometry(0.034, 14, 10), slate, tx, y + H, tz);
+    add(new THREE.ConeGeometry(0.018, 0.11, 10), slate, tx, y + H + 0.07, tz);
+  }
+
+  // --- стена надвратной башни с арочным проёмом
+  function gateWall(zc, facing, dw, spring, H, windows) {
+    const outer = dw + 0.082;
+    let row = 0;
+    for (let y = -0.16 + ROW / 2; y + ROW / 2 <= H + 0.045; y += ROW, row++) {
+      let holes = [];
+      if (y < spring) holes.push([-outer, outer]);
+      else if (y - ROW * 0.42 < spring + outer) {
+        const hw = Math.sqrt(Math.max(0, outer * outer - Math.max(0, y - ROW * 0.3 - spring) ** 2));
+        holes.push([-hw, hw]);
+      }
+      for (const [wx, wy, ww, wh] of windows) if (y > wy - wh - 0.06 && y < wy + wh + ww + 0.05) holes.push([wx - ww - 0.05, wx + ww + 0.05]);
+      holes.sort((a, b) => a[0] - b[0]);
+      let from = -0.5;
+      const spans = [];
+      for (const [a, b] of holes) { if (a > from) spans.push([from, a]); from = Math.max(from, b); }
+      if (from < 0.5) spans.push([from, 0.5]);
+      for (const [a, b] of spans) {
+        let x = a, first = true;
+        while (x < b - 0.008) {
+          let len = first && row % 2 ? 0.08 : rr(0.14, 0.19);
+          first = false;
+          if (b - (x + len) < 0.06) len = b - x;
+          block(x + len / 2, y, zc, len * 0.95, ROW * 0.9, 0.076, 0);
+          x += len;
+        }
+      }
+    }
+    // косяки и клинчатые камни арки
+    for (let y = -0.16 + ROW / 2; y < spring; y += ROW) {
+      for (const s of [-1, 1]) block(s * (dw + 0.04), y, zc + facing * 0.01, 0.08, Math.min(ROW * 0.92, spring - y + ROW / 2), 0.095, 0);
+    }
+    const n = 9, R = dw + 0.042;
+    for (let k = 0; k < n; k++) {
+      const a = (k + 0.5) / n * Math.PI, key = k === 4;
+      block(Math.cos(a) * R, spring + Math.sin(a) * R, zc + facing * (key ? 0.022 : 0.01),
+        Math.PI * R / n * 0.94, key ? 0.105 : 0.084, key ? 0.11 : 0.092, 0, a - Math.PI / 2, key ? [0xbdb29b] : STONE);
+    }
+    // сердцевина стены с настоящим отверстием
+    const shape = new THREE.Shape();
+    shape.moveTo(-0.5, -0.16);
+    shape.lineTo(-dw - 0.008, -0.16);
+    shape.lineTo(-dw - 0.008, spring);
+    shape.absarc(0, spring, dw + 0.008, Math.PI, 0, true);
+    shape.lineTo(dw + 0.008, -0.16);
+    shape.lineTo(0.5, -0.16);
+    shape.lineTo(0.5, H - 0.004);
+    shape.lineTo(-0.5, H - 0.004);
+    shape.closePath();
+    const core = new THREE.ExtrudeGeometry(shape, { depth: 0.07, bevelEnabled: false, curveSegments: 24 });
+    add(core, mortar, 0, 0, zc - 0.035 - facing * 0.018);
+    for (const [wx, wy, ww, wh] of windows) windowNiche(wx, wy, zc + facing * 0.038, facing > 0 ? 0 : Math.PI, ww, wh);
+    // зубцы
+    for (let i = 0; i < 6; i++) {
+      const x = -0.4 + i * 0.16;
+      if (facing > 0 && i === 4) continue;           // выбитый зубец
+      block(x, H + 0.075, zc, 0.085, 0.13, 0.085, 0);
+    }
+  }
+
+  const zf = 0.25, zb = -0.28, H = 0.99, DW = 0.2, SPRING = 0.34;
+  gateWall(zf - 0.02, 1, DW, SPRING, H, [[-0.3, 0.7, 0.036, 0.055], [0.3, 0.7, 0.036, 0.055]]);
+  gateWall(zb + 0.02, -1, 0.17, 0.3, H, [[0, 0.72, 0.04, 0.06]]);
+  add(new THREE.BoxGeometry(1.0, 0.055, zf - zb - 0.01), mortar, 0, H + 0.005, (zf + zb) / 2);
+
+  // сводчатый проход насквозь
+  for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.05, SPRING + 0.16, zf - zb - 0.13), inner, s * (DW + 0.03), (SPRING - 0.16) / 2, (zf + zb) / 2);
+  const vaultPos = [], vaultIdx = [], seg = 20;
+  for (let i = 0; i <= seg; i++) {
+    const a = i / seg * Math.PI, x = Math.cos(a) * (DW + 0.008), y = SPRING + Math.sin(a) * (DW + 0.008);
+    vaultPos.push(x, y, zf - 0.07, x, y, zb + 0.07);
+  }
+  for (let i = 0; i < seg; i++) { const a = i * 2; vaultIdx.push(a, a + 1, a + 3, a, a + 3, a + 2); }
+  const vault = new THREE.BufferGeometry();
+  vault.setAttribute('position', new THREE.Float32BufferAttribute(vaultPos, 3));
+  vault.setIndex(vaultIdx);
+  vault.computeVertexNormals();
+  add(vault, inner);
+  // порожек из плоских камней
+  for (let i = 0; i < 3; i++) block(rr(-0.04, 0.04), -0.008 - i * 0.012, zf + 0.06 + i * 0.075, 0.36 - i * 0.05, 0.035, 0.085, rr(-0.1, 0.1));
+
+  tower(-0.77, 0.02, 0.31, 1.5, [[0.12, 0.95, 0.044, 0.075], [-0.62, 0.55, 0.036, 0.055], [1.0, 1.23, 0.036, 0.055], [Math.PI + 0.3, 0.9, 0.04, 0.06]], { broken: 2 });
+  tower(0.76, 0.04, 0.27, 1.08, [[-0.1, 0.68, 0.042, 0.072], [0.95, 0.42, 0.032, 0.048], [Math.PI, 0.6, 0.035, 0.05]], null);
+  roof(0.76, 0.04, 1.14, 0.36, 0.44);
+  tower(0.39, -0.44, 0.2, 1.52, [[0.05, 1.3, 0.038, 0.065], [1.9, 1.05, 0.03, 0.05], [-1.7, 1.18, 0.03, 0.05]], null);
+  roof(0.39, -0.44, 1.58, 0.28, 0.36);
+
+  // обрушенный участок стены позади левой башни: ступенчато убывающая кладка
+  {
+    const from = V3(-0.95, 0, -0.17), to = V3(-1.45, 0, -0.7);
+    const along = to.clone().sub(from), full = along.length();
+    along.divideScalar(full);
+    const yaw = Math.atan2(-along.z, along.x);
+    for (let row = 0; row < 8; row++) {
+      const reach = full * clamp(1.02 - row * 0.125 + rr(-0.06, 0.05), 0.1, 1);
+      for (let d = row % 2 ? 0.02 : 0.09; d < reach; d += 0.158) {
+        const p = from.clone().addScaledVector(along, d);
+        block(p.x, -0.11 + row * ROW, p.z, 0.15, ROW * 0.9, 0.11, yaw);
+      }
+    }
+  }
+  // обломки у основания
+  for (const [x, z] of [[-1.16, 0.3], [-0.52, 0.4], [0.5, 0.42], [1.08, 0.24], [-1.5, -0.45], [0.62, 0.37]]) {
+    block(x, rr(-0.01, 0.03), z, rr(0.09, 0.15), rr(0.06, 0.09), rr(0.07, 0.11), rr(0, TAU), rr(-0.5, 0.5));
+  }
+  // трещины
+  const crackMat = new THREE.MeshBasicMaterial({ color: 0x15130f });
+  const crack = pts => add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.05), 40, 0.0046, 5), crackMat).castShadow = false;
+  const zc = zf + 0.022;
+  crack([V3(0.47, 0.98, zc), V3(0.43, 0.88, zc), V3(0.45, 0.82, zc), V3(0.39, 0.7, zc), V3(0.4, 0.62, zc), V3(0.34, 0.55, zc)]);
+  crack([V3(-0.43, 0.02, zc), V3(-0.4, 0.14, zc), V3(-0.44, 0.22, zc), V3(-0.38, 0.33, zc)]);
+  const onTower = (a, y) => V3(-0.77 + Math.sin(a) * 0.33, y, 0.02 + Math.cos(a) * 0.33);
+  crack([onTower(0.55, 1.5), onTower(0.48, 1.38), onTower(0.56, 1.31), onTower(0.46, 1.18), onTower(0.5, 1.08)]);
+
+  // инстансы блоков и черепицы
+  blocks.forEach((list, v) => {
+    const mesh = new THREE.InstancedMesh(makeBlockGeometry(3 + v * 7.7, v === 3), stone, list.length);
+    list.forEach((it, i) => { mesh.setMatrixAt(i, it.m); mesh.setColorAt(i, it.c); });
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  });
+  const tileMesh = new THREE.InstancedMesh(makeBlockGeometry(51, false), slate, tiles.length);
+  tiles.forEach((it, i) => { tileMesh.setMatrixAt(i, it.m); tileMesh.setColorAt(i, it.c); });
+  tileMesh.castShadow = true;
+  tileMesh.receiveShadow = true;
+  tileMesh.computeBoundingSphere();
+  group.add(tileMesh);
+
+  // упрощённые объёмы для обхода; проём арки остаётся свободным
+  const cyl = (x, z, r, y1) => ({ type: 'cyl', x: cx + x, z: cz + z, r, y0: 0, y1: g0 + y1 });
+  const box = (x0, y0, z0, x1, y1, z1) => ({ type: 'box', min: V3(cx + x0, g0 + y0, cz + z0), max: V3(cx + x1, g0 + y1, cz + z1) });
+  const colliders = [
+    cyl(-0.77, 0.02, 0.37, 1.68), cyl(0.76, 0.04, 0.37, 1.65), cyl(0.39, -0.44, 0.27, 2.02),
+    box(-0.5, -0.5, zb - 0.02, -0.2, 1.13, zf + 0.04), box(0.2, -0.5, zb - 0.02, 0.5, 1.13, zf + 0.04),
+    box(-0.2, 0.55, zb - 0.02, 0.2, 1.13, zf + 0.04),
+    box(-1.48, -0.5, -0.72, -0.98, 0.56, -0.18),
+  ];
+  return { group, colliders };
+}
+
+/* ========================= 9. Растения ========================= */
+// Общий накопитель вершин растения. Геометрия строится сразу в мировых координатах.
+function plantBuilder() {
+  const pos = [], col = [], sway = [], leaf = [], flutter = [], idx = [];
+  const b = {
+    vertex(p, color, s, l = [2, 0], f = [0, 0]) {
+      pos.push(p.x, p.y, p.z);
+      col.push(color.r, color.g, color.b);
+      sway.push(s[0], s[1], s[2], s[3]);
+      leaf.push(l[0], l[1]);
+      flutter.push(f[0], f[1]);
+      return pos.length / 3 - 1;
+    },
+    tri(a, c, d) { idx.push(a, c, d); },
+    quad(a, c, d, e) { idx.push(a, c, d, a, d, e); },
+    build() {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setAttribute('aSway', new THREE.Float32BufferAttribute(sway, 4));
+      g.setAttribute('aLeafUv', new THREE.Float32BufferAttribute(leaf, 2));
+      g.setAttribute('aFlutter', new THREE.Float32BufferAttribute(flutter, 2));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return g;
+    },
+  };
+  return b;
+}
+
+// Лист/лента вдоль кривой: ширина, складка по центральной жилке, скручивание, неровности, толщина
+function addBlade(b, o) {
+  const { curve, width, segs = 24, across = 4, crease = 0.15, twist = null, ripple = null, color, sway, thickness = 0 } = o;
+  const T = V3(), S = V3(), N = V3(), P = V3(), hint = o.hint || V3(0, 0, 1);
+  const layers = thickness > 0 ? [1, -1] : [0];
+  for (const layer of layers) {
+    const start = [];
+    for (let i = 0; i <= segs; i++) {
+      const s = i / segs;
+      curve.getPointAt(s, P);
+      curve.getTangentAt(s, T);
+      S.crossVectors(T, hint);
+      if (S.lengthSq() < 1e-4) S.crossVectors(T, V3(1, 0, 0));
+      S.normalize();
+      N.crossVectors(S, T).normalize();
+      if (twist) { const a = twist(s); S.applyAxisAngle(T, a); N.applyAxisAngle(T, a); }
+      const w = Math.max(width(s), 0.002);
+      for (let j = 0; j <= across; j++) {
+        const u = j / across * 2 - 1;
+        const v = P.clone().addScaledVector(S, u * w / 2).addScaledVector(N, crease * Math.abs(u) * w);
+        if (ripple) v.addScaledVector(N, ripple(s, u));
+        if (layer) v.addScaledVector(N, layer * thickness * Math.sqrt(Math.max(0, 1 - u * u)) * Math.min(1, Math.sin(Math.PI * s) * 2.5));
+        v.x = clamp(v.x, -IN.x + 0.03, IN.x - 0.03);
+        v.z = clamp(v.z, -IN.z + 0.03, IN.z - 0.03);
+        const idx = b.vertex(v, color(s, u, layer), sway(s), [u, s]);
+        if (j === 0) start.push(idx);
+      }
+    }
+    for (let i = 0; i < segs; i++) {
+      for (let j = 0; j < across; j++) {
+        const a = start[i] + j, c = start[i + 1] + j;
+        if (layer < 0) b.quad(a, c, c + 1, a + 1); else b.quad(a, a + 1, c + 1, c);
+      }
+    }
+  }
+}
+
+// Тонкий стебель/черешок
+function addStem(b, curve, r0, r1, color, sway, segs = 16, sides = 7) {
+  const frames = curve.computeFrenetFrames(segs, false);
+  const start = [], P = V3();
+  for (let i = 0; i <= segs; i++) {
+    const s = i / segs;
+    curve.getPointAt(s, P);
+    const r = lerp(r0, r1, s);
+    for (let j = 0; j <= sides; j++) {
+      const a = j / sides * TAU;
+      const v = P.clone().addScaledVector(frames.normals[i], Math.cos(a) * r).addScaledVector(frames.binormals[i], Math.sin(a) * r);
+      const id = b.vertex(v, color, sway(s));
+      if (j === 0) start.push(id);
+    }
+  }
+  for (let i = 0; i < segs; i++) for (let j = 0; j < sides; j++) {
+    const a = start[i] + j, c = start[i + 1] + j;
+    b.quad(a, a + 1, c + 1, c);
+  }
+}
+
+const PLANT_VERTEX_PARS = /* glsl */`
+attribute vec4 aSway; attribute vec2 aLeafUv; attribute vec2 aFlutter;
+uniform float uTime; uniform float uFreq; uniform float uWave; uniform float uGain;
+varying vec2 vLeaf;
+${CURRENT_GLSL}
+`;
+// aSway: x — доля высоты (0 у корня), y — фаза, z — податливость, w — запаздывание волны
+const PLANT_VERTEX = /* glsl */`
+vLeaf = aLeafUv;
+if (aSway.x > 0.0) {
+  float h = aSway.x;
+  vec3 cur = aqCurrent(transformed, uTime);
+  float w1 = sin(uTime * uFreq - h * aSway.w + aSway.y);
+  float w2 = cos(uTime * uFreq * 0.71 - h * aSway.w * 0.8 + aSway.y * 1.7);
+  vec3 d = (cur * uGain + vec3(w1, 0.0, w2 * 0.75) * uWave) * aSway.z * h * h;
+  d.y -= dot(d.xz, d.xz) * 0.3;                       // длина листа почти не меняется
+  if (aFlutter.x > 0.0) {
+    float f = uTime * uFreq * 2.3 + aFlutter.y;
+    d += vec3(sin(f), sin(f * 1.31 + 1.9) * 0.7, cos(f * 0.87)) * aFlutter.x;
+  }
+  transformed += d;
+  transformed.y = min(transformed.y, ${glf(WATER_Y - 0.07)});
+  transformed.x = clamp(transformed.x, ${glf(-IN.x + 0.02)}, ${glf(IN.x - 0.02)});
+  transformed.z = clamp(transformed.z, ${glf(-IN.z + 0.02)}, ${glf(IN.z - 0.02)});
+}
+`;
+
+function makePlantMesh(builder, o) {
+  const uniforms = { uTime: SHARED.uTime, uFreq: { value: o.freq }, uWave: { value: o.wave }, uGain: { value: o.gain } };
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: o.roughness, metalness: 0 });
+  patchMaterial(mat, {
+    key: 'plant', caustics: 0.55,
+    uniforms: { ...uniforms, uGlow: { value: o.glow }, uVein: { value: new THREE.Vector4(...o.veins) }, uSpots: { value: o.spots || 0 } },
+    vertexPars: PLANT_VERTEX_PARS, vertexCode: PLANT_VERTEX,
+    fragmentPars: 'varying vec2 vLeaf; uniform float uGlow; uniform vec4 uVein; uniform float uSpots;',
+    colorCode: /* glsl */`
+      if (abs(vLeaf.x) <= 1.001) {
+        float mid = 1.0 - smoothstep(0.025, 0.1, abs(vLeaf.x));
+        float lat = smoothstep(0.9, 1.0, abs(sin((vLeaf.y * uVein.x - abs(vLeaf.x) * uVein.y) * 3.14159)));
+        lat *= smoothstep(0.08, 0.2, abs(vLeaf.x)) * (1.0 - smoothstep(0.7, 0.98, abs(vLeaf.x)));
+        diffuseColor.rgb *= 1.0 + mid * uVein.z + lat * uVein.w;
+        diffuseColor.rgb *= 0.8 + 0.42 * fbm(vAqPos * 9.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.35 + vec3(0.012, 0.02, 0.0), smoothstep(0.82, 1.0, abs(vLeaf.x)) * 0.6);
+        if (uSpots > 0.0) {
+          float sp = smoothstep(0.74, 0.86, vnoise(vAqPos * 27.0)) * smoothstep(0.45, 0.85, vLeaf.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, SRGB(0.24, 0.17, 0.07), sp * uSpots);
+        }
+      }
+    `,
+    emissiveCode: 'totalEmissiveRadiance += diffuseColor.rgb * uGlow;',   // имитация просвечивания
+  });
+  const geo = builder.build();
+  geo.computeBoundingSphere();
+  geo.boundingSphere.radius += 0.5;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.customDepthMaterial = makeDepthMaterial({ key: 'plant', uniforms, vertexPars: PLANT_VERTEX_PARS, vertexCode: PLANT_VERTEX });
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+const C = hex => new THREE.Color(hex);
+
+// 1. Валлиснерия: пучок длинных узких лент в заднем углу
+function createVallisneria() {
+  const b = plantBuilder();
+  const bx = -3.25, bz = -1.25, y0 = substrateHeight(bx, bz) - 0.02;
+  const deep = C(0x1d521a), bright = C(0x76b832);
+  for (let i = 0; i < 11; i++) {
+    const a = rr(-0.5, 2.3) + (i % 3) * 0.25;
+    const lean = rr(0.18, 0.95);
+    const dx = Math.cos(a) * lean, dz = Math.sin(a) * lean * 0.75;
+    const h = Math.min(rr(2.3, 4.05) + (i === 0 ? 0.6 : 0), 4.32 - y0);
+    const x0 = bx + Math.cos(i * 2.4) * 0.14 * Math.sqrt(i / 11 + 0.1), z0 = bz + Math.sin(i * 2.4) * 0.12;
+    const droop = h > 3.4 ? rr(0.05, 0.3) : rr(0, 0.12);
+    const curve = new THREE.CatmullRomCurve3([
+      V3(x0, y0, z0),
+      V3(x0 + dx * 0.07, y0 + h * 0.3, z0 + dz * 0.07),
+      V3(x0 + dx * 0.25, y0 + h * 0.62, z0 + dz * 0.25),
+      V3(x0 + dx * 0.6, y0 + h * 0.9, z0 + dz * 0.6),
+      V3(x0 + dx * 1.05, y0 + h - droop, z0 + dz * 1.05),
+    ]);
+    const w = rr(0.1, 0.16), tw = rr(1.1, 2.6) * (rand() < 0.5 ? -1 : 1), tw0 = rr(0, Math.PI), phase = rr(0, TAU);
+    const tint = rr(0.82, 1.18);
+    addBlade(b, {
+      curve, segs: 46, across: 4, crease: 0.2, twist: s => tw0 + tw * s,
+      width: s => w * (0.62 + 0.38 * smooth(s, 0, 0.18)) * (1 - Math.pow(smooth(s, 0.82, 1), 1.6) * 0.95),
+      color: (s, u) => deep.clone().lerp(bright, clamp(s * 1.15 - 0.1, 0, 1)).multiplyScalar(tint * (Math.abs(u) < 0.2 ? 1.18 : 1)),
+      sway: s => [s, phase, 1.0, 2.6],
+    });
+  }
+  const group = new THREE.Group();
+  group.name = 'vallisneria';
+  group.add(makePlantMesh(b, { freq: 0.92, wave: 0.2, gain: 1.9, roughness: 0.5, glow: 0.09, veins: [0.0, 0.0, 0.35, 0.0] }));
+  return { group, colliders: [{ type: 'cyl', x: -3.22, z: -1.2, r: 0.66, y0: 0, y1: 4.0 }] };
+}
+
+// 2. Анубиас: ползучее корневище и плотные овальные листья на черешках
+function createAnubias() {
+  const b = plantBuilder();
+  const bx = -2.35, bz = 0.55, gy = groundHeight(bx, bz) - 0.018;
+  const still = () => [0, 0, 0, 0];
+  const rhizome = new THREE.CatmullRomCurve3([
+    V3(bx - 0.34, gy + 0.015, bz + 0.07), V3(bx - 0.12, gy + 0.06, bz), V3(bx + 0.1, gy + 0.055, bz - 0.04), V3(bx + 0.33, gy + 0.02, bz - 0.01),
+  ]);
+  addStem(b, rhizome, 0.05, 0.062, C(0x4b4a1d), still, 24, 10);
+  for (let i = 0; i < 7; i++) {                                  // узлы на корневище
+    const p = rhizome.getPointAt((i + 0.5) / 7);
+    addStem(b, new THREE.LineCurve3(p.clone().add(V3(0, 0.02, 0)), p.clone().add(V3(rr(-0.03, 0.03), 0.075, rr(-0.03, 0.03)))), 0.04, 0.012, C(0x3c3f18), still, 3, 7);
+  }
+  for (let i = 0; i < 9; i++) {                                  // корни уходят в гравий
+    const p = rhizome.getPointAt(rr(0.08, 0.92));
+    const e = p.clone().add(V3(rr(-0.18, 0.18), -0.2, rr(-0.18, 0.18)));
+    addStem(b, new THREE.QuadraticBezierCurve3(p, p.clone().lerp(e, 0.5).add(V3(0, 0.07, 0)), e), 0.011, 0.005, C(0x8a7a4e), still, 8, 5);
+  }
+  const leaves = [
+    // [азимут, длина черешка, подъём, длина листа, ширина, наклон листа]
+    [-2.95, 0.38, 0.75, 0.46, 0.27, 0.25], [-2.1, 0.46, 1.1, 0.42, 0.24, 0.55], [-1.15, 0.34, 1.0, 0.38, 0.22, 0.35],
+    [-0.15, 0.44, 0.8, 0.45, 0.26, 0.15], [0.75, 0.3, 0.55, 0.4, 0.25, 0.05], [1.85, 0.36, 0.7, 0.43, 0.25, 0.2],
+    [2.6, 0.55, 1.25, 0.36, 0.2, 0.6],
+  ];
+  leaves.forEach(([az, pl, lift, len, w, pitch], i) => {
+    const from = rhizome.getPointAt(0.1 + 0.8 * ((i * 3) % 7) / 7);
+    const dir = V3(Math.cos(az), 0, Math.sin(az));
+    const top = from.clone().addScaledVector(dir, pl * Math.cos(lift)).add(V3(0, pl * Math.sin(lift), 0));
+    const phase = rr(0, TAU);
+    addStem(b, new THREE.QuadraticBezierCurve3(from, from.clone().add(V3(0, pl * 0.55, 0)).addScaledVector(dir, pl * 0.1), top),
+      0.019, 0.013, C(0x3f5c1c), s => [s * 0.45, phase, 0.055, 0.6], 10, 7);
+    const d2 = V3(dir.x * Math.cos(pitch), Math.sin(pitch), dir.z * Math.cos(pitch));
+    const curve = new THREE.CatmullRomCurve3([
+      top.clone(), top.clone().addScaledVector(d2, len * 0.5).add(V3(0, 0.03, 0)), top.clone().addScaledVector(d2, len).add(V3(0, -0.055, 0)),
+    ]);
+    const tint = rr(0.85, 1.15);
+    const dark = C(0x123a10).multiplyScalar(tint), lite = C(0x2f6a1e).multiplyScalar(tint);
+    addBlade(b, {
+      curve, segs: 20, across: 8, crease: 0.0, thickness: 0.009, hint: V3(0, 1, 0),
+      width: s => w * Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(s, 0.78))), 0.62) * (1 - 0.25 * smooth(s, 0.75, 1)) + 0.012 * (1 - s),
+      // центральная складка и слегка завёрнутые вверх края
+      ripple: (s, u) => w * (0.11 * u * u * u * u + 0.055 * Math.abs(u)) * Math.sin(Math.PI * clamp(s, 0.02, 0.98)) + 0.004 * Math.sin(s * 21 + i) * u * u,
+      color: (s, u, layer) => dark.clone().lerp(lite, clamp(Math.abs(u) * 0.6 + s * 0.35, 0, 1)).multiplyScalar(layer < 0 ? 1.25 : 1),
+      sway: s => [0.45 + 0.4 * s, phase, 0.06, 0.9],
+    });
+  });
+  const group = new THREE.Group();
+  group.name = 'anubias';
+  group.add(makePlantMesh(b, { freq: 1.45, wave: 0.55, gain: 1.0, roughness: 0.33, glow: 0.04, veins: [6.0, 2.2, 0.9, 0.28] }));
+  return { group, colliders: [{ type: 'cyl', x: bx, z: bz, r: 0.62, y0: 0, y1: 1.08 }] };
+}
+
+// 3. Папоротник яванский: волнистые ланцетные вайи из одного основания
+function createJavaFern() {
+  const b = plantBuilder();
+  const bx = 1.5, bz = -1.12, gy = groundHeight(bx, bz) - 0.055;      // корневище лежит среди камней
+  const still = () => [0, 0, 0, 0];
+  addStem(b, new THREE.CatmullRomCurve3([V3(bx - 0.2, gy + 0.01, bz), V3(bx, gy + 0.08, bz + 0.03), V3(bx + 0.2, gy + 0.02, bz - 0.02)]), 0.055, 0.045, C(0x2c2a14), still, 12, 9);
+  for (let i = 0; i < 12; i++) {
+    const p = V3(bx + rr(-0.15, 0.15), gy + 0.05, bz + rr(-0.04, 0.04));
+    const e = p.clone().add(V3(rr(-0.24, 0.24), -0.2, rr(-0.2, 0.2)));
+    addStem(b, new THREE.QuadraticBezierCurve3(p, p.clone().lerp(e, 0.4).add(V3(0, 0.1, 0)), e), 0.009, 0.004, C(0x3b2e18), still, 7, 4);
+  }
+  const olive = C(0x5c6e1f), emerald = C(0x1f6b33);
+  for (let i = 0; i < 10; i++) {
+    const az = i / 10 * TAU + rr(-0.25, 0.25);
+    const len = rr(1.05, 1.75) * (i % 3 === 0 ? 0.82 : 1);
+    const spread = rr(0.22, 0.62);
+    const dir = V3(Math.cos(az), 0, Math.sin(az) * 0.7);
+    const from = V3(bx + Math.cos(az) * 0.08, gy + 0.07, bz + Math.sin(az) * 0.03);
+    const curve = new THREE.CatmullRomCurve3([
+      from,
+      from.clone().addScaledVector(dir, len * spread * 0.18).add(V3(0, len * 0.38, 0)),
+      from.clone().addScaledVector(dir, len * spread * 0.55).add(V3(rr(-0.05, 0.05), len * 0.7, rr(-0.04, 0.04))),
+      from.clone().addScaledVector(dir, len * spread * 1.08).add(V3(rr(-0.08, 0.08), len * rr(0.76, 0.92), rr(-0.06, 0.06))),
+    ]);
+    const w = rr(0.19, 0.3), seed = rr(0, 50), phase = rr(0, TAU);
+    const base = olive.clone().lerp(emerald, rand());
+    addBlade(b, {
+      curve, segs: 40, across: 6, crease: 0.13,
+      twist: s => (s - 0.4) * rr(-0.05, 0.05) * 20 + Math.sin(seed) * 0.9,
+      hint: dir.clone().normalize(),
+      width: s => {
+        const lance = s < 0.13 ? 0.08 : Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow((s - 0.13) / 0.87, 0.72))), 0.85);
+        return w * Math.max(lance, 0.07) * (1 + 0.17 * noise3(s * 8 + seed, 0.5, 0.5) + 0.08 * noise3(s * 23, seed, 0.5)) * (1 - smooth(s, 0.93, 1) * 0.9);
+      },
+      ripple: (s, u) => 0.022 * noise3(s * 15 + seed, u * 2.6, 0.3) * Math.abs(u) + 0.013 * Math.sin(s * 44 + seed) * u * u,
+      color: (s, u) => base.clone().multiplyScalar(0.75 + 0.45 * s + (Math.abs(u) < 0.15 ? -0.2 : 0)),
+      sway: s => [s, phase, 0.62, 3.9],
+    });
+  }
+  const group = new THREE.Group();
+  group.name = 'java-fern';
+  group.add(makePlantMesh(b, { freq: 1.15, wave: 0.18, gain: 1.25, roughness: 0.46, glow: 0.07, veins: [9.0, 3.5, -0.25, 0.22], spots: 0.7 }));
+  return { group, colliders: [{ type: 'cyl', x: bx, z: bz, r: 0.66, y0: 0, y1: 2.05 }] };
+}
+
+// 4. Кабомба: кустик тонких стеблей с веерными мутовками перистых листьев
+function createCabomba() {
+  const b = plantBuilder();
+  const bx = 3.12, bz = 0.64;                               // впереди фильтра, чтобы не заслонять его
+  const stemColor = C(0x44601c);
+  const inner = C(0x3f8a24), outer = C(0x8fd646), tipC = C(0xc6f27e);
+  const stems = [[0, 0, 2.25, 0, 0], [-0.25, 0.14, 1.75, -0.18, 0.1], [0.22, 0.2, 1.5, 0.12, 0.2], [-0.12, -0.22, 1.95, -0.1, -0.16], [0.26, -0.12, 1.35, 0.16, -0.08], [-0.3, -0.02, 1.2, -0.24, 0.02]];
+  stems.forEach(([ox, oz, h, lx, lz], si) => {
+    const x0 = bx + ox, z0 = bz + oz, y0 = substrateHeight(x0, z0) - 0.02;
+    const phase = si * 1.35 + rr(0, 0.6);
+    const curve = new THREE.CatmullRomCurve3([
+      V3(x0, y0, z0), V3(x0 + lx * 0.2 + rr(-0.05, 0.05), y0 + h * 0.35, z0 + lz * 0.2 + rr(-0.05, 0.05)),
+      V3(x0 + lx * 0.6 + rr(-0.07, 0.07), y0 + h * 0.7, z0 + lz * 0.6 + rr(-0.06, 0.06)), V3(x0 + lx, y0 + h, z0 + lz),
+    ]);
+    const swayAt = s => [s * (h / 2.25), phase + s * 2.2, 0.85, 2.9];
+    addStem(b, curve, 0.019, 0.008, stemColor, swayAt, 26, 6);
+    const length = curve.getLength();
+    for (let d = 0.2, k = 0; d < length + 0.01; d += 0.125, k++) {
+      const s = Math.min(d / length, 1);
+      const node = curve.getPointAt(s), T = curve.getTangentAt(s);
+      const top = smooth(s, 0.78, 1);                            // молодая верхушка собрана вверх
+      const size = (0.17 + 0.06 * Math.sin(k * 2.3 + si)) * (1 - top * 0.45) * (0.75 + 0.25 * smooth(s, 0, 0.35));
+      for (let f = 0; f < 4; f++) {
+        const az = f / 4 * TAU + k * 0.8 + si;
+        const lift = 0.2 + top * 0.95 + rr(-0.12, 0.15);
+        const dir = V3(Math.cos(az) * Math.cos(lift), Math.sin(lift), Math.sin(az) * Math.cos(lift)).normalize();
+        const side = V3().crossVectors(dir, T).normalize();
+        const hub = node.clone().addScaledVector(dir, 0.035);
+        const sw = swayAt(s);
+        for (let j = 0; j < 5; j++) {                            // веер нитевидных долей
+          const spread = (j / 4 - 0.5) * 2.1 + rr(-0.1, 0.1);
+          const fd = dir.clone().multiplyScalar(Math.cos(spread)).addScaledVector(side, Math.sin(spread)).normalize();
+          const fl = size * (1 - Math.abs(spread) * 0.16) * rr(0.82, 1.12);
+          const across = V3().crossVectors(fd, V3(rr(-0.3, 0.3), 1, rr(-0.3, 0.3))).normalize();
+          const curl = rr(0.012, 0.035);
+          const fPhase = rr(0, TAU);
+          const strip = (from, to, w0, w1, c0, c1, f0, f1) => {
+            const mid = from.clone().lerp(to, 0.5).add(V3(0, curl * 0.6, 0));
+            const q = [];
+            [[from, w0, c0, f0], [mid, (w0 + w1) / 2, c0.clone().lerp(c1, 0.55), (f0 + f1) / 2], [to, w1, c1, f1]].forEach(([p, w, c, fa]) => {
+              q.push(b.vertex(p.clone().addScaledVector(across, w / 2), c, sw, [1.0, 0.5], [fa, fPhase]));
+              q.push(b.vertex(p.clone().addScaledVector(across, -w / 2), c, sw, [1.0, 0.5], [fa, fPhase]));
+            });
+            b.quad(q[0], q[1], q[3], q[2]);
+            b.quad(q[2], q[3], q[5], q[4]);
+          };
+          const fork = hub.clone().addScaledVector(fd, fl * 0.55).add(V3(0, curl, 0));
+          strip(node, fork, 0.011, 0.0075, inner, outer, 0, 0.005);
+          for (const g of [-1, 1]) {
+            const tip = fork.clone().addScaledVector(fd, fl * 0.45).addScaledVector(across, g * fl * 0.17).add(V3(0, curl * rr(0.3, 1.4), 0));
+            strip(fork, tip, 0.0068, 0.0022, outer, tipC, 0.005, 0.014);
+          }
+        }
+      }
+    }
+  });
+  const group = new THREE.Group();
+  group.name = 'cabomba';
+  group.add(makePlantMesh(b, { freq: 1.75, wave: 0.13, gain: 1.55, roughness: 0.55, glow: 0.13, veins: [0, 0, 0, 0] }));
+  return { group, colliders: [{ type: 'cyl', x: bx, z: bz, r: 0.63, y0: 0, y1: 2.72 }] };
+}
+
+/* ========================= 10a. Рыбы: общая часть ========================= */
+// Локальные координаты рыбы: +X — нос, +Y — спина, ±Z — бока.
+// aS — доля длины тела (0 — нос, 1 — основание хвоста, >1 — хвостовой плавник);
+// aFin = (u вдоль основания, v от корня к краю, вид части тела).
+const PART = { body: 0, caudal: 1, pectoral: 2, gill: 3, dorsal: 4, anal: 5, pelvic: 6 };
+
+const FISH_VERTEX_PARS = /* glsl */`
+attribute float aS; attribute vec3 aFin;
+uniform float uPhase, uAmp, uTurn, uWaveK, uFinLag, uFinAmp, uBreath, uGillS, uLen, uSeed;
+varying vec3 vRest; varying float vS; varying vec3 vFin;
+float aqBend(float s) { return pow(clamp((s - 0.12) / 0.88, 0.0, 1.9), 1.75); }
+float aqBendSlope(float s) {
+  float w = (s - 0.12) / 0.88;
+  return (w > 0.0 && w < 1.9) ? 1.75 * pow(w, 0.75) / 0.88 : 0.0;
+}
+`;
+// волна идёт от головы к хвосту; края плавников запаздывают и колышутся свободнее
+const FISH_NORMAL = /* glsl */`
+{
+  float ph = uPhase - aS * uWaveK - aFin.y * uFinLag;
+  float dzds = uAmp * (aqBendSlope(aS) * sin(ph) - aqBend(aS) * uWaveK * cos(ph)) + uTurn * aqBendSlope(aS);
+  float dzdx = -dzds / uLen;
+  objectNormal = normalize(vec3(objectNormal.x - dzdx * objectNormal.z, objectNormal.y, objectNormal.z));
+}
+`;
+const FISH_VERTEX = /* glsl */`
+vRest = position; vS = aS; vFin = aFin;
+if (aFin.z < 0.5 || aFin.z == 3.0) {
+  transformed.z *= 1.0 + uBreath * exp(-pow((aS - uGillS) / 0.055, 2.0));   // дыхание жабрами
+}
+{
+  float v = aFin.y;
+  float z = uAmp * aqBend(aS) * sin(uPhase - aS * uWaveK - v * uFinLag) + uTurn * aqBend(aS);
+  z += uFinAmp * v * v * sin(uPhase * 0.93 - aFin.x * 8.5 - v * 3.8 + uSeed);
+  transformed.z += z;
+  transformed.y += uFinAmp * 0.45 * v * v * sin(uPhase * 0.71 - aFin.x * 6.0 - v * 3.0 + uSeed * 2.0) * step(0.5, aFin.z);
+}
+`;
+
+function makeSwimUniforms(len, o) {
+  return {
+    uPhase: { value: rr(0, TAU) }, uAmp: { value: len * 0.04 }, uTurn: { value: 0 },
+    uWaveK: { value: o.waveK }, uFinLag: { value: o.finLag }, uFinAmp: { value: o.finAmp },
+    uBreath: { value: 0 }, uGillS: { value: o.gillS }, uLen: { value: len }, uSeed: { value: rr(0, TAU) },
+  };
+}
+
+// Материал рыбы: процедурный узор (GLSL-функция aqPattern) + переливы + деформация
+function makeFishMaterial(swim, { key, pattern, fin = false, roughness = 0.35, metalness = 0.1, clearcoat = 0.6 }) {
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, roughness, metalness, clearcoat: fin ? 0.15 : clearcoat, clearcoatRoughness: 0.22,
+    transparent: fin, depthWrite: !fin, side: fin ? THREE.DoubleSide : THREE.FrontSide,
+  });
+  patchMaterial(m, {
+    key, caustics: 0.34, uniforms: swim,
+    vertexPars: FISH_VERTEX_PARS, normalCode: FISH_NORMAL, vertexCode: FISH_VERTEX,
+    fragmentPars: /* glsl */`
+      varying vec3 vRest; varying float vS; varying vec3 vFin;
+      float gRough; float gMetal; float gGlow; float gIri; vec3 gIriA; vec3 gIriB;
+      // мягкий порог с подавлением ступенек
+      float aqEdge(float d) { float w = fwidth(d) + 0.0008; return 1.0 - smoothstep(-w, w, d); }
+      float aqRays(float u, float n, float sharp) { return pow(abs(sin(u * 3.14159 * n)), sharp); }
+      ${pattern}
+    `,
+    colorCode: /* glsl */`
+      gRough = roughness; gMetal = metalness; gGlow = 0.0; gIri = 0.0; gIriA = vec3(0.0); gIriB = vec3(0.0);
+      {
+        vec4 pc = aqPattern(vRest, vS, vFin);
+        diffuseColor.rgb = pc.rgb;
+        diffuseColor.a *= pc.a;
+      }
+    `,
+    roughCode: 'roughnessFactor = gRough;',
+    metalCode: 'metalnessFactor = gMetal;',
+    emissiveCode: /* glsl */`
+      if (gIri > 0.0) {
+        float ndv = clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0);
+        vec3 shift = mix(gIriA, gIriB, clamp(pow(1.0 - ndv, 0.8) * 1.6, 0.0, 1.0));
+        diffuseColor.rgb = mix(diffuseColor.rgb, shift, gIri);
+      }
+      totalEmissiveRadiance += diffuseColor.rgb * gGlow;
+    `,
+  });
+  return m;
+}
+
+function setFishAttrs(geo, len, part, sOverride) {
+  const p = geo.attributes.position, n = p.count;
+  if (!geo.attributes.aS) {
+    const s = new Float32Array(n);
+    for (let i = 0; i < n; i++) s[i] = sOverride ?? (len / 2 - p.getX(i)) / len;
+    geo.setAttribute('aS', new THREE.BufferAttribute(s, 1));
+  }
+  if (!geo.attributes.aFin) {
+    const f = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) f[i * 3 + 2] = part;
+    geo.setAttribute('aFin', new THREE.BufferAttribute(f, 3));
+  }
+  if (geo.attributes.uv) geo.deleteAttribute('uv');
+  return geo;
+}
+
+// Тело рыбы: сечения-суперэллипсы вдоль оси по профилям верха, низа и полуширины
+function loftBody(spec) {
+  const { len, exp = 2.25, rings = 84, segs = 44 } = spec;
+  const top = curveTable(spec.top), bot = curveTable(spec.bottom), wid = curveTable(spec.width);
+  const pos = [], aS = [], aFin = [], idx = [];
+  const sgnPow = (v, e) => Math.sign(v) * Math.pow(Math.abs(v), e);
+  for (let i = 0; i <= rings; i++) {
+    const s = Math.pow(i / rings, 1.18);
+    const x = len / 2 - s * len, yt = top(s), yb = bot(s), w = wid(s);
+    const cy = (yt + yb) / 2, ry = (yt - yb) / 2;
+    for (let j = 0; j <= segs; j++) {
+      const th = j / segs * TAU;
+      pos.push(x, cy + ry * sgnPow(Math.sin(th), 2 / exp), w * sgnPow(Math.cos(th), 2 / exp));
+      aS.push(s);
+      aFin.push(j / segs, 0, PART.body);
+    }
+  }
+  const row = segs + 1;
+  for (let i = 0; i < rings; i++) {
+    for (let j = 0; j < segs; j++) {
+      const a = i * row + j, c = a + row;
+      idx.push(a, a + 1, c + 1, a, c + 1, c);
+    }
+  }
+  const tail = pos.length / 3;
+  pos.push(-len / 2 - 0.004, (top(1) + bot(1)) / 2, 0); aS.push(1); aFin.push(0, 0, PART.body);
+  for (let j = 0; j < segs; j++) idx.push(rings * row + j, rings * row + j + 1, tail);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aS', new THREE.Float32BufferAttribute(aS, 1));
+  g.setAttribute('aFin', new THREE.Float32BufferAttribute(aFin, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  // убираем шов по окружности и излом на носу
+  const nrm = g.attributes.normal, a = V3(), b = V3();
+  for (let i = 0; i <= rings; i++) {
+    a.fromBufferAttribute(nrm, i * row); b.fromBufferAttribute(nrm, i * row + segs);
+    a.add(b).normalize();
+    nrm.setXYZ(i * row, a.x, a.y, a.z); nrm.setXYZ(i * row + segs, a.x, a.y, a.z);
+  }
+  for (let j = 0; j <= segs; j++) nrm.setXYZ(j, 1, 0, 0);
+  return {
+    geometry: g, top, bot, wid, len,
+    // полуширина тела в точке (s, y) — чтобы глаза и крышки лежали точно на поверхности
+    surfaceZ(s, y) {
+      const cy = (top(s) + bot(s)) / 2, ry = (top(s) - bot(s)) / 2;
+      const q = Math.min(Math.abs((y - cy) / Math.max(ry, 1e-4)), 0.999);
+      return wid(s) * Math.pow(1 - Math.pow(q, exp), 1 / exp);
+    },
+  };
+}
+
+// Плавник: полотно между линией основания base(u) и внешним контуром tip(u)
+function finSheet({ len, base, tip, part, segU = 26, segV = 16, z = null, sFixed = null }) {
+  const pos = [], aS = [], aFin = [], idx = [];
+  for (let j = 0; j <= segV; j++) {
+    const v = j / segV;
+    for (let i = 0; i <= segU; i++) {
+      const u = i / segU;
+      const b = base(u), t = tip(u);
+      const x = lerp(b[0], t[0], v), y = lerp(b[1], t[1], v);
+      pos.push(x, y, z ? z(u, v) : 0);
+      aS.push(sFixed ?? (len / 2 - x) / len);
+      aFin.push(u, v, part);
+    }
+  }
+  for (let j = 0; j < segV; j++) for (let i = 0; i < segU; i++) {
+    const a = j * (segU + 1) + i, c = a + segU + 1;
+    idx.push(a, a + 1, c + 1, a, c + 1, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aS', new THREE.Float32BufferAttribute(aS, 1));
+  g.setAttribute('aFin', new THREE.Float32BufferAttribute(aFin, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+// Ломаная-контур по точкам, сглаженная сплайном
+function outline(points) {
+  const curve = new THREE.CatmullRomCurve3(points.map(p => V3(p[0], p[1], 0)), false, 'centripetal');
+  return u => { const q = curve.getPoint(clamp(u, 0, 1)); return [q.x, q.y]; };
+}
+
+// Глаз: радужка, выпуклый зрачок и маленький блик
+function makeEye(r, irisColor, side, { ring = 0x111111 } = {}) {
+  const g = new THREE.Group();
+  const iris = new THREE.MeshPhysicalMaterial({ color: irisColor, roughness: 0.18, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.05 });
+  const pupil = new THREE.MeshPhysicalMaterial({ color: 0x030305, roughness: 0.05, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02 });
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(r, 22, 16), iris);
+  ball.scale.z = 0.55;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.99, r * 0.1, 8, 28), new THREE.MeshStandardMaterial({ color: ring, roughness: 0.4 }));
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(r * 0.6, 18, 12), pupil);
+  dot.scale.z = 0.45;
+  dot.position.z = side * r * 0.4;
+  const spark = new THREE.Mesh(new THREE.SphereGeometry(r * 0.13, 8, 6), new THREE.MeshBasicMaterial({ color: 0xe8f4ff }));
+  spark.position.set(r * 0.2, r * 0.24, side * r * 0.66);
+  g.add(ball, rim, dot, spark);
+  return g;
+}
+function addEyes(group, body, s, y, r, iris, opts) {
+  for (const side of [-1, 1]) {
+    const eye = makeEye(r, iris, side, opts);
+    eye.position.set(body.len / 2 - s * body.len, y, side * (body.surfaceZ(s, y) - r * 0.18));
+    eye.rotation.y = side * 0.16;
+    group.add(eye);
+  }
+}
+// Маленький рот: губы и тёмная щель
+function addMouth(group, x, y, r, color, tilt = 0) {
+  const lips = new THREE.Mesh(new THREE.TorusGeometry(r, r * 0.34, 8, 24),
+    new THREE.MeshPhysicalMaterial({ color, roughness: 0.4, clearcoat: 0.6 }));
+  lips.position.set(x, y, 0);
+  lips.rotation.set(0, Math.PI / 2, 0);
+  lips.rotateX(tilt);
+  lips.scale.y = 0.62;
+  const hole = new THREE.Mesh(new THREE.CircleGeometry(r * 0.92, 20), new THREE.MeshBasicMaterial({ color: 0x1a0705 }));
+  hole.position.set(x + 0.001, y, 0);
+  hole.rotation.copy(lips.rotation);
+  hole.scale.y = 0.55;
+  group.add(lips, hole);
+}
+// Край жаберной крышки по поверхности тела
+function gillLine(body, s, spread, radius = 0.0042) {
+  const list = [];
+  for (const side of [-1, 1]) {
+    const pts = [];
+    const cy = (body.top(s) + body.bot(s)) / 2, ry = (body.top(s) - body.bot(s)) / 2;
+    for (let i = 0; i <= 14; i++) {
+      const k = (i / 14) * 2 - 1;
+      const y = cy + ry * 0.78 * k;
+      const sk = s + spread * (1 - k * k);
+      pts.push(V3(body.len / 2 - sk * body.len, y, side * (body.surfaceZ(sk, y) + radius * 0.25)));
+    }
+    const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 30, radius, 6, false);
+    list.push(setFishAttrs(geo, body.len, PART.gill));
+  }
+  return list;
+}
+
+// Парный грудной плавник на собственном шарнире (для гребков)
+function addPectorals(group, body, material, { s, y, len: flen, spread, baseH, angle = -0.25 }) {
+  const pivots = [];
+  for (const side of [-1, 1]) {
+    const geo = finSheet({
+      len: body.len, part: PART.pectoral, segU: 12, segV: 10, sFixed: 0.05,
+      base: u => [-0.006 * u, lerp(baseH / 2, -baseH / 2, u)],
+      tip: u => {
+        const a = angle + lerp(spread / 2, -spread / 2, u);
+        const l = flen * (0.72 + 0.28 * Math.sin(Math.PI * u));
+        return [-Math.cos(a) * l, Math.sin(a) * l];
+      },
+    });
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.renderOrder = 1;
+    const pivot = new THREE.Group();
+    pivot.position.set(body.len / 2 - s * body.len, y, side * (body.surfaceZ(s, y) - 0.004));
+    pivot.add(mesh);
+    pivot.userData.side = side;
+    group.add(pivot);
+    pivots.push(pivot);
+  }
+  return pivots;
+}
+
+/** Собирает рыбу из частей и возвращает объект с методом позы. */
+function assembleFish({ name, group, swim, pectorals, breathRate, pecRest = 0.55, extras = null }) {
+  group.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(group);
+  const reach = { front: box.max.x, back: -box.min.x, up: box.max.y, down: -box.min.y, side: Math.max(box.max.z, -box.min.z) };
+  group.name = name;
+  group.traverse(o => {
+    if (!o.isMesh) return;
+    o.frustumCulled = false;
+    if (!o.material.transparent) { o.castShadow = true; o.receiveShadow = true; }
+  });
+  return {
+    name, group, swim, reach,
+    pose(m, dt, t) {
+      swim.uPhase.value = m.phase;
+      swim.uAmp.value = m.amp * swim.uLen.value;
+      swim.uTurn.value = m.turn * swim.uLen.value;
+      swim.uBreath.value = 0.055 * Math.sin(t * breathRate + swim.uSeed.value);
+      for (const p of pectorals) {
+        const side = p.userData.side;
+        const beat = Math.sin(m.pecPhase + (side > 0 ? 0.6 : 0));
+        p.rotation.y = side * (pecRest + beat * m.pecAmp);
+        p.rotation.z = -0.1 + Math.sin(m.pecPhase * 0.5 + side) * 0.14;
+        p.rotation.x = side * Math.cos(m.pecPhase) * m.pecAmp * 0.45;
+      }
+      if (extras) extras(m, dt, t);
+    },
+  };
+}
+
+/* ========================= 10b. Гуппи ========================= */
+function createGuppy() {
+  const len = 0.46;
+  const swim = makeSwimUniforms(len, { waveK: 5.0, finLag: 1.7, finAmp: 0.013, gillS: 0.25 });
+  const pattern = /* glsl */`
+    vec4 aqPattern(vec3 p, float s, vec3 f) {
+      int part = int(f.z + 0.5);
+      float u = f.x, v = f.y;
+      if (part == 0 || part == 3) {
+        float yN = p.y / 0.072;
+        vec3 col = mix(SRGB(0.60, 0.72, 0.82), SRGB(0.29, 0.39, 0.46), smoothstep(0.2, 0.9, yN));
+        col = mix(col, SRGB(0.88, 0.88, 0.85), (1.0 - smoothstep(-0.85, -0.25, yN)));
+        // бирюзовые и зелёные переливающиеся пятна
+        float n = fbm(vec3(p.x * 21.0, p.y * 34.0, abs(p.z) * 12.0) + 4.0);
+        float blot = smoothstep(0.49, 0.58, n) * smoothstep(0.22, 0.38, s) * (1.0 - smoothstep(0.86, 0.96, s)) * (1.0 - smoothstep(0.5, 0.9, yN));
+        col = mix(col, SRGB(0.02, 0.66, 0.66), blot);
+        float spot = 1.0 - smoothstep(0.7, 1.0, length(vec2((s - 0.70) / 0.075, (yN + 0.08) / 0.42)));
+        float eyeSpot = 1.0 - smoothstep(0.75, 1.0, length(vec2((s - 0.875) / 0.04, (yN - 0.05) / 0.3)));
+        spot *= smoothstep(0.3, 0.55, vnoise(p * 75.0));
+        col = mix(col, SRGB(1.0, 0.45, 0.06), spot);
+        col = mix(col, SRGB(0.03, 0.03, 0.07), eyeSpot);
+        col *= 0.9 + 0.2 * abs(sin(s * 120.0 + yN * 3.0) * sin(yN * 15.0));
+        if (part == 3) col *= 0.6;
+        gIri = (blot * 0.8 + 0.2) * (1.0 - max(spot, eyeSpot));
+        gIriA = col;
+        gIriB = mix(SRGB(0.56, 0.68, 0.98), SRGB(0.30, 0.98, 0.42), blot);
+        gMetal = 0.45; gRough = 0.29; gGlow = 0.05;
+        return vec4(col, 1.0);
+      }
+      if (part == 1 || part == 4) {
+        vec3 col = mix(SRGB(1.0, 0.58, 0.07), SRGB(0.93, 0.12, 0.03), smoothstep(0.12, 0.85, v));
+        col = mix(SRGB(0.10, 0.55, 0.70), col, smoothstep(0.02, 0.2, v));
+        float dots = smoothstep(0.73, 0.8, vnoise(vec3(u * 30.0, v * 21.0, 2.7 + float(part) * 5.0)))
+          * smoothstep(0.2, 0.36, v) * (1.0 - smoothstep(0.86, 0.95, v));
+        col = mix(col, SRGB(0.10, 0.02, 0.08), dots);
+        float ray = aqRays(u, part == 1 ? 22.0 : 8.0, 6.0);
+        col *= 0.8 + 0.42 * ray;
+        col = mix(col, SRGB(0.30, 0.04, 0.24), smoothstep(0.9, 0.975, v) * 0.75);
+        gRough = 0.42; gMetal = 0.05; gGlow = 0.2;
+        return vec4(col, min(mix(0.95, 0.52, smoothstep(0.55, 1.0, v)) + ray * 0.2, 1.0));
+      }
+      vec3 col = mix(SRGB(0.66, 0.77, 0.85), SRGB(0.98, 0.62, 0.22), smoothstep(0.3, 1.0, v) * (part == 2 ? 0.3 : 0.85));
+      float ray = aqRays(u, 7.0, 5.0);
+      gRough = 0.4; gMetal = 0.1; gGlow = 0.12;
+      return vec4(col * (0.82 + 0.36 * ray), (part == 2 ? 0.3 : 0.72) + ray * 0.25 - v * 0.1);
+    }
+  `;
+  const body = loftBody({
+    len,
+    top: [[0, 0.004], [0.06, 0.031], [0.16, 0.054], [0.3, 0.069], [0.45, 0.069], [0.62, 0.052], [0.8, 0.032], [0.92, 0.027], [1, 0.032]],
+    bottom: [[0, -0.008], [0.06, -0.031], [0.18, -0.06], [0.34, -0.08], [0.46, -0.075], [0.6, -0.05], [0.78, -0.032], [0.92, -0.028], [1, -0.033]],
+    width: [[0, 0.006], [0.07, 0.028], [0.2, 0.046], [0.35, 0.052], [0.55, 0.042], [0.75, 0.024], [0.9, 0.015], [1, 0.012]],
+  });
+  const x = s => len / 2 - s * len;
+  const bodyMat = makeFishMaterial(swim, { key: 'guppy', pattern, metalness: 0.45, roughness: 0.29 });
+  const finMat = makeFishMaterial(swim, { key: 'guppy-fin', pattern, fin: true });
+
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(mergeGeometries([body.geometry, ...gillLine(body, 0.235, 0.035, 0.0027)]), bodyMat));
+  const fins = [
+    // большой треугольный веерный хвост
+    finSheet({
+      len, part: PART.caudal, segU: 44, segV: 22,
+      base: u => [x(1) + 0.022, lerp(-0.03, 0.032, u)],
+      tip: u => [x(1) - 0.335 - 0.036 * Math.sin(Math.PI * u) + 0.006 * Math.sin(u * Math.PI * 14), lerp(-0.2, 0.205, u)],
+      z: (u, v) => 0.008 * v * Math.sin(u * 17),
+    }),
+    finSheet({
+      len, part: PART.dorsal, segU: 18, segV: 10,
+      base: u => { const s = lerp(0.42, 0.66, u); return [x(s), body.top(s) - 0.006]; },
+      tip: outline([[x(0.42) - 0.02, body.top(0.42) + 0.024], [x(0.5) - 0.06, body.top(0.5) + 0.09], [x(0.62) - 0.115, body.top(0.62) + 0.085], [x(0.66) - 0.09, body.top(0.66) + 0.018]]),
+    }),
+    finSheet({
+      len, part: PART.anal, segU: 10, segV: 8,
+      base: u => { const s = lerp(0.62, 0.74, u); return [x(s), body.bot(s) + 0.005]; },
+      tip: outline([[x(0.62) - 0.02, body.bot(0.62) - 0.028], [x(0.68) - 0.055, body.bot(0.68) - 0.062], [x(0.74) - 0.05, body.bot(0.74) - 0.014]]),
+    }),
+    ...[-1, 1].map(side => finSheet({
+      len, part: PART.pelvic, segU: 8, segV: 8,
+      base: u => { const s = lerp(0.43, 0.5, u); return [x(s), body.bot(s) + 0.006]; },
+      tip: outline([[x(0.43) - 0.02, body.bot(0.43) - 0.022], [x(0.48) - 0.08, body.bot(0.48) - 0.072], [x(0.5) - 0.045, body.bot(0.5) - 0.012]]),
+      z: (u, v) => side * (0.012 + 0.022 * v),
+    })),
+  ];
+  const finMesh = new THREE.Mesh(mergeGeometries(fins), finMat);
+  finMesh.renderOrder = 1;
+  group.add(finMesh);
+  addEyes(group, body, 0.11, 0.012, 0.0215, 0xc4d2dc, { ring: 0x2a3540 });
+  addMouth(group, len / 2 - 0.007, -0.007, 0.0095, 0x8d9aa4, 0.2);
+  const pectorals = addPectorals(group, body, finMat, { s: 0.3, y: -0.018, len: 0.09, spread: 1.25, baseH: 0.028 });
+  return assembleFish({ name: 'guppy', group, swim, pectorals, breathRate: 9.5, pecRest: 0.62 });
+}
+
+/* ========================= 10c. Рыба-клоун ========================= */
+function createClownfish() {
+  const len = 0.82;
+  const swim = makeSwimUniforms(len, { waveK: 4.6, finLag: 1.3, finAmp: 0.012, gillS: 0.29 });
+  const pattern = /* glsl */`
+    // расстояние до трёх неровных белых перевязей вдоль тела (зависит от высоты)
+    float aqBands(float s, float y) {
+      float yN = y / 0.2;
+      float b1 = abs(s - (0.248 - 0.024 * yN * yN + 0.006 * sin(yN * 7.0))) - (0.043 + 0.005 * yN);
+      float b2 = abs(s - (0.565 - 0.072 * exp(-pow((yN - 0.05) * 2.3, 2.0)) + 0.006 * sin(yN * 9.0 + 1.0))) - (0.052 - 0.01 * yN * yN);
+      float b3 = abs(s - (0.897 + 0.006 * sin(yN * 8.0))) - 0.038;
+      return min(b1, min(b2, b3));
+    }
+    vec4 aqPattern(vec3 p, float s, vec3 f) {
+      int part = int(f.z + 0.5);
+      float u = f.x, v = f.y;
+      vec3 black = SRGB(0.045, 0.025, 0.02), white = SRGB(0.96, 0.96, 0.93);
+      vec3 orange = SRGB(1.0, 0.46, 0.02);
+      if (part == 0 || part == 3) {
+        float yN = p.y / 0.2;
+        vec3 col = mix(orange, SRGB(0.86, 0.27, 0.01), smoothstep(0.1, 1.0, yN));
+        col = mix(col, SRGB(1.0, 0.60, 0.12), (1.0 - smoothstep(-0.9, -0.2, yN)));
+        col *= 0.9 + 0.2 * vnoise(p * 85.0);
+        col *= 0.93 + 0.14 * fbm(p * 14.0);
+        float gill = 1.0 - smoothstep(0.004, 0.012, abs(s - (0.315 - 0.045 * yN * yN)));
+        col *= 1.0 - 0.3 * gill * step(abs(yN), 0.75);
+        float d = aqBands(s, p.y);
+        col = mix(col, black, aqEdge(d - 0.017));
+        col = mix(col, white * (0.93 + 0.1 * vnoise(p * 70.0)), aqEdge(d));
+        if (part == 3) col *= 0.66;
+        gRough = 0.36; gMetal = 0.04; gGlow = 0.045;
+        return vec4(col, 1.0);
+      }
+      vec3 col = orange * (part == 4 ? 0.92 : 1.0);
+      float ray = aqRays(u, part == 1 ? 17.0 : part == 4 ? 23.0 : 11.0, 4.0);
+      col *= 0.86 + 0.25 * ray;
+      // белые перевязи продолжаются на основаниях плавников
+      if (part == 4 || part == 5) {
+        float d = aqBands(s, p.y) + v * 0.035;
+        float fade = 1.0 - smoothstep(0.35, 0.55, v);
+        col = mix(col, black, aqEdge(d - 0.015) * fade);
+        col = mix(col, white, aqEdge(d) * fade);
+      }
+      float rimAt = part == 2 ? 0.78 : 0.81;
+      col = mix(col, black, smoothstep(rimAt - 0.02, rimAt + 0.02, v));
+      col = mix(col, SRGB(0.75, 0.82, 0.86), smoothstep(0.965, 0.99, v) * 0.55);
+      gRough = 0.4; gMetal = 0.03; gGlow = 0.22;
+      float a = part == 2 ? 0.86 : mix(0.99, 0.9, v);
+      return vec4(col, a);
+    }
+  `;
+  const body = loftBody({
+    len, exp: 2.2,
+    top: [[0, 0.0], [0.03, 0.055], [0.09, 0.112], [0.18, 0.163], [0.3, 0.198], [0.45, 0.205], [0.6, 0.17], [0.75, 0.11], [0.86, 0.072], [0.94, 0.066], [1, 0.072]],
+    bottom: [[0, -0.016], [0.04, -0.064], [0.12, -0.12], [0.25, -0.17], [0.42, -0.18], [0.6, -0.148], [0.75, -0.095], [0.86, -0.063], [0.94, -0.06], [1, -0.066]],
+    width: [[0, 0.01], [0.04, 0.047], [0.12, 0.082], [0.25, 0.106], [0.42, 0.108], [0.6, 0.085], [0.75, 0.052], [0.88, 0.028], [1, 0.02]],
+  });
+  const x = s => len / 2 - s * len;
+  const bodyMat = makeFishMaterial(swim, { key: 'clown', pattern, metalness: 0.04, roughness: 0.36, clearcoat: 0.7 });
+  const finMat = makeFishMaterial(swim, { key: 'clown-fin', pattern, fin: true });
+  finMat.depthWrite = true;                                     // плавники клоуна почти непрозрачны
+
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(mergeGeometries([body.geometry, ...gillLine(body, 0.31, 0.04, 0.0036)]), bodyMat));
+
+  const dorsalH = curveTable([[0, 0.012], [0.09, 0.07], [0.27, 0.088], [0.46, 0.064], [0.57, 0.05], [0.72, 0.1], [0.86, 0.09], [1, 0.012]]);
+  const analH = curveTable([[0, 0.014], [0.3, 0.095], [0.65, 0.09], [1, 0.012]]);
+  const fins = [
+    // округлый веерный хвост
+    finSheet({
+      len, part: PART.caudal, segU: 34, segV: 16,
+      base: u => [x(1) + 0.028, lerp(-0.058, 0.064, u)],
+      tip: u => {
+        const phi = lerp(-1.15, 1.15, u);
+        const R = 0.245 * (1 - 0.13 * (phi / 1.15) ** 2);
+        return [x(1) + 0.012 - R * Math.cos(phi * 0.72), R * Math.sin(phi) * 0.76 + 0.003];
+      },
+    }),
+    finSheet({
+      len, part: PART.dorsal, segU: 56, segV: 8,
+      base: u => { const s = lerp(0.24, 0.83, u); return [x(s), body.top(s) - 0.014]; },
+      tip: u => {
+        const s = lerp(0.24, 0.83, u);
+        const spines = u < 0.5 ? 0.83 + 0.17 * Math.abs(Math.sin(u * 40)) : 1;   // колючая передняя часть
+        return [x(s) - 0.022 - 0.08 * u, body.top(s) + dorsalH(u) * spines];
+      },
+    }),
+    finSheet({
+      len, part: PART.anal, segU: 18, segV: 9,
+      base: u => { const s = lerp(0.62, 0.85, u); return [x(s), body.bot(s) + 0.014]; },
+      tip: u => { const s = lerp(0.62, 0.85, u); return [x(s) - 0.03 - 0.075 * u, body.bot(s) - analH(u)]; },
+    }),
+    ...[-1, 1].map(side => finSheet({
+      len, part: PART.pelvic, segU: 12, segV: 8,
+      base: u => { const s = lerp(0.34, 0.42, u); return [x(s), body.bot(s) + 0.012]; },
+      tip: outline([[x(0.34) - 0.025, body.bot(0.34) - 0.045], [x(0.37) - 0.085, body.bot(0.37) - 0.115], [x(0.41) - 0.095, body.bot(0.41) - 0.07], [x(0.42) - 0.045, body.bot(0.42) - 0.006]]),
+      z: (u, v) => side * (0.026 + 0.04 * v),
+    })),
+  ];
+  const finMesh = new THREE.Mesh(mergeGeometries(fins), finMat);
+  finMesh.renderOrder = 1;
+  group.add(finMesh);
+  addEyes(group, body, 0.112, 0.047, 0.036, 0xd8781a, { ring: 0x140b06 });
+  addMouth(group, len / 2 - 0.016, -0.024, 0.022, 0xc4581c, 0.15);
+  const pectorals = addPectorals(group, body, finMat, { s: 0.335, y: -0.034, len: 0.14, spread: 1.7, baseH: 0.06, angle: -0.3 });
+  return assembleFish({ name: 'clownfish', group, swim, pectorals, breathRate: 7.5, pecRest: 0.6 });
+}
+
+/* ========================= 10d. Скалярия ========================= */
+// Длинная нить брюшного плавника: трубка, форма которой пересчитывается каждый кадр
+function makeFilament(anchor, side, length, material) {
+  const N = 28, R = 6;
+  const pos = new Float32Array(N * (R + 1) * 3), nrm = new Float32Array(N * (R + 1) * 3);
+  const aS = new Float32Array(N * (R + 1)), aFin = new Float32Array(N * (R + 1) * 3), idx = [];
+  for (let i = 0; i < N; i++) for (let j = 0; j <= R; j++) {
+    const k = i * (R + 1) + j;
+    aS[k] = 0.3;
+    aFin.set([j / R, i / (N - 1), PART.pelvic], k * 3);
+  }
+  for (let i = 0; i < N - 1; i++) for (let j = 0; j < R; j++) {
+    const a = i * (R + 1) + j, c = a + R + 1;
+    idx.push(a, a + 1, c + 1, a, c + 1, c);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('aS', new THREE.BufferAttribute(aS, 1));
+  geo.setAttribute('aFin', new THREE.BufferAttribute(aFin, 3));
+  geo.setIndex(idx);
+  const mesh = new THREE.Mesh(geo, material);
+  const p = V3(), t = V3(), u = V3(), w = V3(), prev = V3();
+  const phase = side > 0 ? 0 : 1.7;
+  function update(time, speed) {
+    p.copy(anchor);
+    const step = length / (N - 1);
+    for (let i = 0; i < N; i++) {
+      const k = i / (N - 1);
+      // вниз от брюшка, дальше нить всё сильнее сносит назад; чем быстрее плывём, тем сильнее
+      const ang = -1.75 - k * (0.45 + Math.min(speed, 1) * 0.75) + Math.sin(time * 1.5 - k * 4.2 + phase) * 0.2 * k;
+      t.set(Math.cos(ang), Math.sin(ang), side * 0.07 * (1 - k) + Math.sin(time * 1.9 - k * 5.0 + phase) * 0.22 * k).normalize();
+      if (i) p.addScaledVector(t, step);
+      u.set(0, 0, 1).cross(t).normalize();
+      w.crossVectors(t, u).normalize();
+      const r = lerp(0.0095, 0.0026, k);
+      for (let j = 0; j <= R; j++) {
+        const a = j / R * TAU, c = Math.cos(a), s = Math.sin(a), o = (i * (R + 1) + j) * 3;
+        prev.set(u.x * c + w.x * s, u.y * c + w.y * s, u.z * c + w.z * s);
+        pos[o] = p.x + prev.x * r; pos[o + 1] = p.y + prev.y * r; pos[o + 2] = p.z + prev.z * r;
+        nrm[o] = prev.x; nrm[o + 1] = prev.y; nrm[o + 2] = prev.z;
+      }
+    }
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.normal.needsUpdate = true;
+  }
+  update(0, 0.2);
+  return { mesh, update };
+}
+
+function createAngelfish() {
+  const len = 0.72;
+  const swim = makeSwimUniforms(len, { waveK: 3.7, finLag: 1.5, finAmp: 0.02, gillS: 0.27 });
+  const pattern = /* glsl */`
+    float aqBandA(float s, float c, float w) { float d = abs(s - c) - w; float e = fwidth(d) + 0.009; return 1.0 - smoothstep(-e, e, d); }
+    vec4 aqPattern(vec3 p, float s, vec3 f) {
+      int part = int(f.z + 0.5);
+      float u = f.x, v = f.y, y = p.y;
+      float sb = s + 0.016 * sin(y * 9.0) - 0.07 * y * y + 0.012 * (vnoise(p * 17.0) - 0.5);
+      float bands = max(max(aqBandA(sb, 0.135, 0.028), aqBandA(sb, 0.43, 0.052)), max(aqBandA(sb, 0.70, 0.043), aqBandA(sb, 0.965, 0.03)));
+      vec3 dark = SRGB(0.075, 0.075, 0.095);
+      if (part == 0 || part == 3) {
+        vec3 col = mix(SRGB(0.93, 0.95, 0.96), SRGB(0.66, 0.69, 0.6), smoothstep(0.08, 0.28, y));
+        col = mix(col, SRGB(0.84, 0.72, 0.42), (1.0 - smoothstep(0.12, 0.26, s)) * smoothstep(0.02, 0.12, y));
+        col *= 0.9 + 0.2 * abs(sin(s * 105.0 + y * 20.0) * sin(y * 115.0));
+        col *= 0.93 + 0.14 * fbm(p * 18.0);
+        col = mix(col, dark, bands * 0.94);
+        if (part == 3) col *= 0.7;
+        gIri = 0.42 * (1.0 - bands); gIriA = col;
+        gIriB = mix(SRGB(0.98, 0.76, 0.9), SRGB(0.66, 0.89, 1.0), smoothstep(0.3, 0.7, fbm(p * 6.0)));
+        gMetal = 0.24; gRough = 0.27; gGlow = 0.11 * (1.0 - bands);
+        return vec4(col, 1.0);
+      }
+      if (part == 6) {
+        vec3 col = mix(SRGB(0.45, 0.48, 0.5), SRGB(0.96, 0.93, 0.78), smoothstep(0.05, 0.6, v));
+        gRough = 0.35; gMetal = 0.25; gGlow = 0.2;
+        return vec4(col, 1.0);
+      }
+      if (part == 2) {
+        gRough = 0.4; gMetal = 0.1; gGlow = 0.12;
+        return vec4(SRGB(0.82, 0.87, 0.9), 0.2 + aqRays(u, 7.0, 6.0) * 0.3);
+      }
+      vec3 col = mix(SRGB(0.86, 0.90, 0.93), SRGB(0.62, 0.69, 0.70), v);
+      col = mix(col, SRGB(0.85, 0.74, 0.42), (1.0 - smoothstep(0.0, 0.35, v)) * (part == 4 ? 0.5 : 0.15));
+      float ray = aqRays(u, part == 1 ? 15.0 : 21.0, 5.0);
+      col *= 0.8 + 0.38 * ray;
+      col = mix(col, dark, bands * 0.86);
+      gRough = 0.36; gMetal = 0.15; gGlow = 0.2;
+      float a = mix(0.95, 0.42, smoothstep(0.25, 1.0, v)) + ray * 0.28 + bands * 0.16;
+      return vec4(col, min(a, 1.0));
+    }
+  `;
+  const body = loftBody({
+    len, exp: 2.1,
+    top: [[0, -0.012], [0.05, 0.018], [0.12, 0.082], [0.22, 0.178], [0.34, 0.262], [0.47, 0.298], [0.6, 0.268], [0.72, 0.18], [0.84, 0.095], [0.93, 0.066], [1, 0.069]],
+    bottom: [[0, -0.038], [0.05, -0.072], [0.13, -0.12], [0.25, -0.192], [0.4, -0.265], [0.52, -0.283], [0.64, -0.235], [0.76, -0.14], [0.86, -0.085], [0.94, -0.062], [1, -0.067]],
+    width: [[0, 0.007], [0.05, 0.023], [0.15, 0.043], [0.3, 0.057], [0.5, 0.055], [0.68, 0.04], [0.85, 0.022], [1, 0.014]],
+  });
+  const x = s => len / 2 - s * len;
+  const bodyMat = makeFishMaterial(swim, { key: 'angel', pattern, metalness: 0.24, roughness: 0.29, clearcoat: 0.8 });
+  const finMat = makeFishMaterial(swim, { key: 'angel-fin', pattern, fin: true });
+
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(mergeGeometries([body.geometry, ...gillLine(body, 0.28, 0.038, 0.0032)]), bodyMat));
+  const fins = [
+    // высокий спинной плавник
+    finSheet({
+      len, part: PART.dorsal, segU: 40, segV: 22,
+      base: u => { const s = lerp(0.35, 0.82, u); return [x(s), body.top(s) - 0.014]; },
+      tip: outline([[x(0.36), body.top(0.36) + 0.012], [0.005, 0.47], [-0.13, 0.66], [-0.325, 0.815], [-0.3, 0.55], [-0.315, 0.35], [-0.275, 0.135]]),
+    }),
+    // такой же высокий анальный — вместе дают силуэт ромба
+    finSheet({
+      len, part: PART.anal, segU: 40, segV: 22,
+      base: u => { const s = lerp(0.46, 0.85, u); return [x(s), body.bot(s) + 0.014]; },
+      tip: outline([[x(0.46), body.bot(0.46) - 0.012], [-0.055, -0.44], [-0.175, -0.6], [-0.345, -0.735], [-0.325, -0.49], [-0.325, -0.31], [-0.285, -0.11]]),
+    }),
+    finSheet({
+      len, part: PART.caudal, segU: 26, segV: 14,
+      base: u => [x(1) + 0.022, lerp(-0.062, 0.066, u)],
+      tip: u => [x(1) - 0.2 + 0.03 * Math.sin(Math.PI * u) - 0.035 * Math.abs(2 * u - 1) ** 3, lerp(-0.15, 0.152, u)],
+    }),
+  ];
+  const finMesh = new THREE.Mesh(mergeGeometries(fins), finMat);
+  finMesh.renderOrder = 1;
+  group.add(finMesh);
+
+  const filaments = [-1, 1].map(side => {
+    const f = makeFilament(V3(x(0.31), body.bot(0.31) + 0.012, side * 0.02), side, 0.66, bodyMat);
+    group.add(f.mesh);
+    return f;
+  });
+  addEyes(group, body, 0.135, 0.032, 0.033, 0xb83a18, { ring: 0x2b2b2e });
+  addMouth(group, len / 2 - 0.009, -0.028, 0.012, 0x9d9a8c, 0.15);
+  const pectorals = addPectorals(group, body, finMat, { s: 0.31, y: -0.04, len: 0.15, spread: 0.75, baseH: 0.032, angle: -0.35 });
+  return assembleFish({
+    name: 'angelfish', group, swim, pectorals, breathRate: 6.2, pecRest: 0.55,
+    extras: (m, dt, t) => { for (const f of filaments) f.update(t, m.speed); },
+  });
+}
+
+/* ========================= 10e. Бетта ========================= */
+function createBetta() {
+  const len = 0.62;
+  const swim = makeSwimUniforms(len, { waveK: 4.0, finLag: 2.9, finAmp: 0.042, gillS: 0.29 });
+  const pattern = /* glsl */`
+    vec4 aqPattern(vec3 p, float s, vec3 f) {
+      int part = int(f.z + 0.5);
+      float u = f.x, v = f.y;
+      if (part == 0 || part == 3) {
+        float yN = p.y / 0.1;
+        vec3 col = mix(SRGB(0.17, 0.12, 0.66), SRGB(0.30, 0.08, 0.55), smoothstep(0.45, 0.85, s));
+        col = mix(col, SRGB(0.04, 0.72, 0.76), 1.0 - smoothstep(0.16, 0.42, s + 0.05 * yN));   // бирюзовая голова
+        col *= mix(1.0, 0.6, smoothstep(0.35, 1.0, yN));
+        // чешуя в шахматном порядке
+        vec2 g = vec2(s * 31.0, f.x * 36.0);
+        g.x += 0.5 * mod(floor(g.y), 2.0);
+        vec2 c = fract(g) - 0.5;
+        float rim = smoothstep(0.33, 0.54, length(c * vec2(1.0, 1.1)));
+        float shine = 1.0 - smoothstep(0.05, 0.3, length(c - vec2(-0.1, 0.08)));
+        float body = smoothstep(0.2, 0.34, s);
+        col *= 1.0 - 0.45 * rim * body;
+        col = mix(col, SRGB(0.15, 0.78, 0.98), shine * body * 0.45 * step(0.45, hash13(vec3(floor(g), 3.0))));
+        col *= 0.88 + 0.24 * fbm(p * 26.0);
+        if (part == 3) col *= 0.55;
+        gIri = 0.45; gIriA = col; gIriB = mix(SRGB(0.04, 0.86, 0.92), SRGB(0.55, 0.16, 0.95), smoothstep(0.25, 0.75, s));
+        gMetal = 0.35; gRough = 0.3; gGlow = 0.07;
+        return vec4(col, 1.0);
+      }
+      // плавники: синий у корня → фиолетовый → бордово-пурпурный край
+      vec3 col = mix(SRGB(0.08, 0.16, 0.74), SRGB(0.45, 0.07, 0.62), smoothstep(0.18, 0.55, v));
+      col = mix(col, SRGB(0.86, 0.05, 0.34), smoothstep(0.52, 0.86, v + 0.12 * (fbm(vec3(u * 7.0, v * 3.0, float(part))) - 0.5)));
+      float count = part == 1 ? 26.0 : part == 2 ? 8.0 : part == 6 ? 4.0 : 20.0;
+      float ray = aqRays(u + 0.006 * sin(v * 13.0), count, 7.0);
+      col = mix(col, mix(SRGB(0.10, 0.68, 0.95), SRGB(0.98, 0.35, 0.6), v), ray * 0.5);
+      col *= 0.86 + 0.28 * vnoise(vec3(u * 60.0, v * 24.0, 1.0));
+      float a = mix(0.95, 0.6, smoothstep(0.2, 0.92, v)) + ray * 0.22;
+      a *= 1.0 - 0.35 * smoothstep(0.94, 1.0, v);
+      if (part == 2) a *= 0.45;
+      gRough = 0.38; gMetal = 0.18; gGlow = 0.2;
+      return vec4(col, min(a, 1.0));
+    }
+  `;
+  const body = loftBody({
+    len,
+    top: [[0, 0.012], [0.05, 0.038], [0.14, 0.068], [0.28, 0.09], [0.45, 0.095], [0.62, 0.082], [0.78, 0.065], [0.9, 0.058], [1, 0.062]],
+    bottom: [[0, -0.006], [0.05, -0.038], [0.14, -0.07], [0.28, -0.1], [0.42, -0.104], [0.6, -0.082], [0.78, -0.062], [0.9, -0.057], [1, -0.062]],
+    width: [[0, 0.01], [0.05, 0.036], [0.15, 0.058], [0.32, 0.07], [0.5, 0.062], [0.7, 0.044], [0.88, 0.027], [1, 0.02]],
+  });
+  const x = s => len / 2 - s * len;
+  const bodyMat = makeFishMaterial(swim, { key: 'betta', pattern, metalness: 0.35, roughness: 0.3, clearcoat: 0.8 });
+  const finMat = makeFishMaterial(swim, { key: 'betta-fin', pattern, fin: true });
+  // волнистый край: отодвигаем точку контура от основания с фестонами
+  const ruffle = (base, tip, n, amt) => u => {
+    const b = base(u), t = tip(u), k = 1 + amt * Math.sin(u * Math.PI * n) + amt * 0.5 * Math.sin(u * Math.PI * (n * 2.3) + 1);
+    return [b[0] + (t[0] - b[0]) * k, b[1] + (t[1] - b[1]) * k];
+  };
+  const wavy = (amp, n) => (u, v) => amp * v * v * Math.sin(u * n + v * 3.0);
+
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(mergeGeometries([body.geometry, ...gillLine(body, 0.29, 0.045, 0.0034)]), bodyMat));
+
+  const cBase = u => [x(1) + 0.028, lerp(-0.056, 0.058, u)];
+  const cTip = u => {
+    const phi = lerp(-1.6, 1.52, u);
+    const R = 0.52 + 0.035 * Math.sin(phi * 2.0);
+    return [x(1) + 0.045 - R * Math.cos(phi), R * Math.sin(phi) * 0.8 - 0.03];
+  };
+  const dBase = u => { const s = lerp(0.5, 0.9, u); return [x(s), body.top(s) - 0.01]; };
+  const dTip = outline([[x(0.5) - 0.01, body.top(0.5) + 0.014], [-0.06, 0.245], [-0.2, 0.36], [-0.4, 0.395], [-0.54, 0.31], [-0.57, 0.17], [-0.39, 0.068]]);
+  const aBase = u => { const s = lerp(0.36, 0.92, u); return [x(s), body.bot(s) + 0.012]; };
+  const aTip = outline([[x(0.36) - 0.006, body.bot(0.36) - 0.022], [0.025, -0.27], [-0.11, -0.385], [-0.31, -0.465], [-0.5, -0.445], [-0.6, -0.31], [-0.39, -0.066]]);
+
+  const fins = [
+    finSheet({ len, part: PART.caudal, segU: 72, segV: 26, base: cBase, tip: ruffle(cBase, cTip, 13, 0.035), z: wavy(0.022, 30) }),
+    finSheet({ len, part: PART.dorsal, segU: 46, segV: 20, base: dBase, tip: ruffle(dBase, dTip, 11, 0.035), z: wavy(0.016, 24) }),
+    finSheet({ len, part: PART.anal, segU: 56, segV: 22, base: aBase, tip: ruffle(aBase, aTip, 14, 0.035), z: wavy(0.018, 28) }),
+    ...[-1, 1].map(side => finSheet({
+      len, part: PART.pelvic, segU: 10, segV: 16,
+      base: u => { const s = lerp(0.27, 0.32, u); return [x(s), body.bot(s) + 0.012]; },
+      tip: outline([[x(0.27) - 0.04, body.bot(0.27) - 0.085], [x(0.29) - 0.125, body.bot(0.29) - 0.25], [x(0.32) - 0.105, body.bot(0.32) - 0.14]]),
+      z: (u, v) => side * (0.02 + 0.03 * v),
+    })),
+  ];
+  const finMesh = new THREE.Mesh(mergeGeometries(fins), finMat);
+  finMesh.renderOrder = 1;
+  group.add(finMesh);
+  addEyes(group, body, 0.108, 0.022, 0.027, 0x2b7f9e, { ring: 0x0a0c1c });
+  addMouth(group, len / 2 - 0.008, 0.004, 0.0145, 0x3f5fa8, -0.45);
+  const pectorals = addPectorals(group, body, finMat, { s: 0.33, y: -0.032, len: 0.125, spread: 1.35, baseH: 0.034, angle: -0.3 });
+  return assembleFish({ name: 'betta', group, swim, pectorals, breathRate: 5.4, pecRest: 0.58 });
+}
+
+/* ========================= 11. Поведение рыб ========================= */
+// У каждого вида свои глубины, скорости, манёвренность и привычки
+const SPECIES = {
+  guppy: {
+    depth: [2.55, 4.05], cruise: 0.62, burst: 1.25, accel: 1.5, decel: 1.1, turn: 2.5, gain: 2.6,
+    hover: [0.5, 1.6], pHover: 0.45, pBurst: 0.35, beat: 9, beatK: 9, amp: 0.045, pec: 13, start: [-1.4, 3.3, 0.7],
+  },
+  clownfish: {
+    depth: [1.65, 3.15], cruise: 0.55, burst: 0.55, accel: 0.8, decel: 0.8, turn: 1.8, gain: 2.0,
+    hover: [0.6, 1.4], pHover: 0.2, pBurst: 0, beat: 7.5, beatK: 6.5, amp: 0.048, pec: 8, start: [0.9, 2.0, 0.6],
+    visits: [[-0.45, 1.75, 0.05], [-2.25, 1.85, 0.75], [1.5, 2.45, -0.35], [2.3, 2.45, 0.95], [0.75, 2.15, 0.0]], pVisit: 0.45,
+  },
+  angelfish: {
+    depth: [1.9, 3.25], cruise: 0.34, burst: 0.34, accel: 0.3, decel: 0.45, turn: 0.95, gain: 1.3,
+    hover: [1.2, 2.8], pHover: 0.4, pBurst: 0, beat: 3.4, beatK: 6, amp: 0.028, pec: 6.5, start: [1.7, 2.6, -0.1],
+  },
+  betta: {
+    depth: [2.35, 3.8], cruise: 0.29, burst: 0.29, accel: 0.3, decel: 0.4, turn: 1.15, gain: 1.4,
+    hover: [1.0, 3.0], pHover: 0.5, pBurst: 0, beat: 3.8, beatK: 6.5, amp: 0.036, pec: 7.5, start: [-0.9, 2.9, 0.1],
+  },
+};
+
+// Ближайшая точка препятствия: пишет в out направление выталкивания, возвращает зазор (<0 — внутри)
+function obstacleGap(o, p, out) {
+  if (o.type === 'sphere') {
+    out.set(p.x - o.x, p.y - o.y, p.z - o.z);
+    const d = out.length();
+    out.divideScalar(d || 1);
+    return d - o.r;
+  }
+  if (o.type === 'cyl') {
+    const dx = p.x - o.x, dz = p.z - o.z, r = Math.hypot(dx, dz);
+    const above = p.y - o.y1, side = r - o.r;
+    if (above > 0 && side > 0) {
+      out.set(dx / (r || 1) * side, above, dz / (r || 1) * side).normalize();
+      return Math.hypot(side, above);
+    }
+    if (above > side) { out.set(0, 1, 0); return above; }
+    out.set(dx / (r || 1), 0, dz / (r || 1));
+    return side;
+  }
+  const cx = clamp(p.x, o.min.x, o.max.x), cy = clamp(p.y, o.min.y, o.max.y), cz = clamp(p.z, o.min.z, o.max.z);
+  out.set(p.x - cx, p.y - cy, p.z - cz);
+  const d = out.length();
+  if (d > 1e-5) { out.divideScalar(d); return d; }
+  // точка внутри блока — выходим через ближайшую боковую или верхнюю грань
+  const faces = [p.x - o.min.x, o.max.x - p.x, p.z - o.min.z, o.max.z - p.z, o.max.y - p.y];
+  let best = 0;
+  for (let i = 1; i < 5; i++) if (faces[i] < faces[best]) best = i;
+  if (best === 0) out.set(-1, 0, 0); else if (best === 1) out.set(1, 0, 0);
+  else if (best === 2) out.set(0, 0, -1); else if (best === 3) out.set(0, 0, 1); else out.set(0, 1, 0);
+  return -faces[best];
+}
+
+class Swimmer {
+  constructor(fish, obstacles) {
+    this.fish = fish;
+    this.obstacles = obstacles;
+    this.spec = SPECIES[fish.name];
+    const r = fish.reach;
+    this.reach = r;
+    this.radius = Math.max(r.front, r.back) * 0.8;        // для взаимного расхождения
+    this.pos = V3(...this.spec.start);
+    this.target = V3();
+    this.vel = V3();
+    this.yaw = rr(-0.4, 0.4) + (rand() < 0.5 ? Math.PI : 0);
+    this.pitch = 0;
+    this.yawVel = 0;
+    this.pitchVel = 0;
+    this.speed = this.spec.cruise * 0.5;
+    this.mode = 'swim';
+    this.timer = 0;
+    this.age = 0;
+    this.best = 1e9;
+    this.stall = 0;
+    this.look = null;
+    this.push = V3();                                       // сглаженный вектор уклонения
+    this.urgency = 0;
+    this.phase = rr(0, TAU);
+    this.pecPhase = rr(0, TAU);
+    this.effort = 0;
+    this.seed = rr(0, 100);
+    this.motion = { phase: 0, amp: 0, turn: 0, pecPhase: 0, pecAmp: 0.3, speed: 0 };
+    this.quat = new THREE.Quaternion();
+    fish.group.quaternion.setFromEuler(Swimmer.euler.set(0, this.yaw, 0, 'YZX'));
+    fish.group.position.copy(this.pos);
+    this.pickTarget();
+  }
+
+  // Проверка всего отрезка пути, а не только конечной точки
+  pathClear(from, to) {
+    const p = Swimmer.p, n = Swimmer.n, r = this.reach;
+    const pad = r.side + 0.14;
+    for (let i = 1; i <= 14; i++) {
+      const k = i / 14;
+      for (const dy of [0, -r.down * 0.7, r.up * 0.7]) {
+        p.lerpVectors(from, to, k);
+        p.y += dy;
+        if (p.y - pad * 0.4 < groundHeight(p.x, p.z)) return false;
+        for (const o of this.obstacles) if (obstacleGap(o, p, n) < pad) return false;
+      }
+    }
+    return true;
+  }
+
+  pickTarget() {
+    const s = this.spec, t = this.target;
+    this.age = 0; this.best = 1e9; this.stall = 0; this.look = null;
+    const limX = IN.x - Math.max(this.reach.front, this.reach.back) - 0.15;
+    if (s.visits && rand() < s.pVisit) {
+      const v = pick(s.visits);
+      t.set(v[0] + rr(-0.25, 0.25), v[1] + rr(-0.15, 0.2), v[2] + rr(0.0, 0.3));
+      if (t.distanceTo(this.pos) > 0.6 && this.pathClear(this.pos, t)) {
+        this.look = V3(v[0], v[1] - 0.25, v[2] - 0.6);
+        return;
+      }
+    }
+    for (let n = 0; n < 40; n++) {
+      t.set(rr(-limX, limX), rr(s.depth[0], s.depth[1]), rr(-1.1, 1.25));
+      if (t.distanceTo(this.pos) < (n < 30 ? 1.5 : 0.6)) continue;
+      if (this.pathClear(this.pos, t)) return;
+    }
+    t.set(rr(-0.8, 0.8), s.depth[1], rr(0.3, 0.9));       // свободная вода в центре
+  }
+
+  update(dt, t, others) {
+    const s = this.spec, r = this.reach, pos = this.pos;
+    const desired = Swimmer.desired, avoid = Swimmer.avoid, fwd = Swimmer.fwd, p = Swimmer.p, n = Swimmer.n;
+    fwd.set(Math.cos(this.pitch) * Math.cos(this.yaw), Math.sin(this.pitch), -Math.cos(this.pitch) * Math.sin(this.yaw));
+
+    // --- смена настроения и целей
+    this.timer -= dt;
+    this.age += dt;
+    desired.subVectors(this.target, pos);
+    const dist = desired.length();
+    if (dist < this.best - 0.05) { this.best = dist; this.stall = 0; } else this.stall += dt;
+    if (this.mode === 'hover') {
+      if (this.timer <= 0) {
+        this.pickTarget();
+        this.mode = rand() < s.pBurst ? 'burst' : 'swim';
+        this.timer = this.mode === 'burst' ? rr(0.7, 1.3) : 0;
+      }
+    } else if (dist < 0.32 || this.stall > 3.5 || this.age > 16) {
+      if (dist < 0.32 && (this.look || rand() < s.pHover)) {
+        this.mode = 'hover';
+        this.timer = rr(s.hover[0], s.hover[1]);
+      } else {
+        this.pickTarget();
+        this.mode = rand() < s.pBurst ? 'burst' : 'swim';
+        this.timer = this.mode === 'burst' ? rr(0.7, 1.3) : 0;
+      }
+    }
+    if (this.mode === 'burst' && this.timer <= 0) this.mode = 'swim';
+
+    desired.subVectors(this.target, pos).normalize();
+    if (this.mode === 'hover' && this.look) desired.subVectors(this.look, pos).normalize();
+    else if (this.mode === 'hover') desired.copy(fwd).setY(0).normalize();
+
+    // --- упреждающее уклонение: смотрим, где окажемся через секунду
+    avoid.set(0, 0, 0);
+    const ahead = 0.25 + this.speed * 1.1;
+    const hr = Math.max(r.front, r.back) * 0.75 + r.side;
+    const soft = 0.55;
+    const wall = (value, limit, axis, sign) => {
+      const room = limit - value * sign;
+      if (room < soft) avoid[axis] -= sign * Math.pow((soft - room) / soft, 1.5) * 2.2;
+    };
+    p.copy(pos).addScaledVector(fwd, ahead);
+    wall(p.x, IN.x - hr, 'x', 1); wall(p.x, IN.x - hr, 'x', -1);
+    wall(p.z, IN.z - hr, 'z', 1); wall(p.z, IN.z - hr, 'z', -1);
+    const lowest = Math.max(groundHeight(p.x, p.z) + r.down + 0.12, s.depth[0] - 0.25);
+    const highest = Math.min(WATER_Y - r.up - 0.14, s.depth[1] + 0.2);
+    if (p.y < lowest + 0.3) avoid.y += (lowest + 0.3 - p.y) * 2.4;
+    if (p.y > highest - 0.3) avoid.y -= (p.y - highest + 0.3) * 2.4;
+
+    // препятствия: нос, середина, спинной и брюшной края
+    let urgency = 0;
+    const probes = Swimmer.probes;
+    probes[0].copy(pos).addScaledVector(fwd, r.front * 0.8 + ahead * 0.7);
+    probes[1].copy(pos).addScaledVector(fwd, ahead * 0.35);
+    probes[2].copy(pos); probes[2].y += r.up * 0.75;
+    probes[3].copy(pos); probes[3].y -= r.down * 0.75;
+    probes[4].copy(pos).addScaledVector(fwd, -r.back * 0.8);   // хвост заносит на поворотах
+    for (const o of this.obstacles) {
+      for (const q of probes) {
+        const gap = obstacleGap(o, q, n) - r.side - 0.06;
+        if (gap < 0.38) {
+          const k = Math.pow((0.38 - gap) / 0.38, 1.6);
+          avoid.addScaledVector(n, k * 1.3);
+          if (n.y < 0.5) avoid.y += k * 0.35;                // предпочитаем обходить сверху
+          urgency = Math.max(urgency, k);
+        }
+      }
+    }
+    // другие рыбы: плавное расхождение заранее, без резких рывков
+    for (const other of others) {
+      if (other === this) continue;
+      n.subVectors(pos, other.pos);
+      n.y *= 0.75;
+      const d = n.length(), need = this.radius + other.radius + 0.1;
+      if (d < need + 0.45) {
+        const k = clamp((need + 0.45 - d) / (need * 0.75), 0, 1);
+        n.divideScalar(d || 1);
+        avoid.addScaledVector(n, k * 0.9);
+        urgency = Math.max(urgency, k * 0.55);
+        const overlap = need * 0.72 - d;                    // совсем близко — мягко раздвигаем
+        if (overlap > 0) pos.addScaledVector(n, Math.min(overlap, 0.22 * dt));
+      }
+    }
+    this.push.lerp(avoid, kExp(4.5, dt));
+    this.urgency += (urgency - this.urgency) * kExp(4, dt);
+    urgency = this.urgency;
+    desired.add(this.push).normalize();
+
+    // --- повороты с ограничением угловой скорости и ускорения
+    const flat = Math.hypot(desired.x, desired.z);
+    const wantYaw = flat > 0.05 ? Math.atan2(-desired.z, desired.x) : this.yaw;
+    const wantPitch = clamp(Math.asin(clamp(desired.y, -1, 1)), -0.42, 0.42);
+    const yawError = shortestAngle(this.yaw, wantYaw);
+    const maxTurn = s.turn * (0.8 + urgency * 0.55) * (this.mode === 'hover' ? 0.45 : 1);
+    const yawRate = clamp(yawError * s.gain * 0.75, -maxTurn, maxTurn);
+    this.yawVel += (yawRate - this.yawVel) * kExp(3 + urgency * 2, dt);
+    this.yaw += this.yawVel * dt;
+    const pitchRate = clamp((wantPitch * (this.mode === 'hover' ? 0.3 : 1) - this.pitch) * 1.8, -0.8, 0.8);
+    this.pitchVel += (pitchRate - this.pitchVel) * kExp(3, dt);
+    this.pitch = clamp(this.pitch + this.pitchVel * dt, -0.45, 0.45);
+
+    // --- скорость
+    let want = this.mode === 'hover' ? 0.02 : this.mode === 'burst' ? s.burst : s.cruise;
+    want *= 1 + 0.22 * Math.sin(t * 0.43 + this.seed) * Math.sin(t * 0.17 + this.seed * 2);
+    if (Math.abs(yawError) > 1.3) want *= 0.4;
+    if (this.mode !== 'hover') want *= clamp(dist / 0.9, 0.35, 1);
+    if (urgency > 0.6) want = Math.max(want * 0.8, s.cruise * 0.5);
+    const before = this.speed;
+    this.speed += clamp(want - this.speed, -s.decel * dt, s.accel * dt);
+    const thrust = Math.max(0, (this.speed - before) / Math.max(dt, 1e-4));
+
+    // --- перемещение: собственный ход, лёгкий дрейф по течению, покачивание
+    fwd.set(Math.cos(this.pitch) * Math.cos(this.yaw), Math.sin(this.pitch), -Math.cos(this.pitch) * Math.sin(this.yaw));
+    this.vel.copy(fwd).multiplyScalar(this.speed);
+    pos.addScaledVector(this.vel, dt);
+    currentAt(pos.x, pos.y, pos.z, t, p);
+    pos.addScaledVector(p, dt * 0.35);
+    pos.y += Math.sin(t * 1.6 + this.seed) * 0.018 * dt * (this.mode === 'hover' ? 2.2 : 1);
+
+    // --- ориентация через кватернионы: без рывков и переворотов
+    const bank = clamp(this.yawVel * 0.11, -0.17, 0.17);
+    this.quat.setFromEuler(Swimmer.euler.set(bank, this.yaw, this.pitch, 'YZX'));
+    this.fish.group.quaternion.slerp(this.quat, kExp(12, dt));
+
+    this.confine(dt);
+    this.fish.group.position.copy(pos);
+
+    // --- хвост и плавники связаны с усилием
+    const effort = clamp(this.speed / s.cruise + thrust / s.accel * 0.6 + Math.abs(this.yawVel) / s.turn * 0.45, 0, 2);
+    this.effort += (effort - this.effort) * kExp(5, dt);
+    this.phase += (s.beat * 0.45 + s.beatK * 0.55 * this.effort) * dt;
+    this.pecPhase += s.pec * (1.25 - clamp(this.effort, 0, 1) * 0.5) * dt;
+    const m = this.motion;
+    m.phase = this.phase;
+    m.amp = s.amp * (0.45 + 0.6 * Math.min(this.effort, 1.6));
+    m.turn = clamp(-this.yawVel * 0.055, -0.09, 0.09);
+    m.pecPhase = this.pecPhase;
+    m.pecAmp = 0.46 - 0.3 * clamp(this.effort, 0, 1);
+    m.speed = this.speed / 0.6;
+    this.fish.pose(m, dt, t);
+  }
+
+  // Последняя страховка: весь габарит с плавниками остаётся в воде и не заходит в стёкла
+  confine(dt) {
+    const r = this.reach, q = this.fish.group.quaternion, pos = this.pos;
+    const f = Swimmer.axisF.set(1, 0, 0).applyQuaternion(q);
+    const u = Swimmer.axisU.set(0, 1, 0).applyQuaternion(q);
+    const w = Swimmer.axisR.set(0, 0, 1).applyQuaternion(q);
+    const side = r.side + 0.06;
+    const lo = Swimmer.lo, hi = Swimmer.hi;
+    for (const axis of Swimmer.axes) {
+      const a = f[axis] * r.front, b = -f[axis] * r.back, c = u[axis] * r.up, d = -u[axis] * r.down, e = Math.abs(w[axis]) * side;
+      lo[axis] = Math.min(a, b) + Math.min(c, d) - e;
+      hi[axis] = Math.max(a, b) + Math.max(c, d) + e;
+    }
+    pos.x = clamp(pos.x, -IN.x + 0.03 - lo.x, IN.x - 0.03 - hi.x);
+    pos.z = clamp(pos.z, -IN.z + 0.03 - lo.z, IN.z - 0.03 - hi.z);
+    const floor = groundHeight(pos.x, pos.z) + 0.03 - lo.y;
+    pos.y = clamp(pos.y, floor, Math.max(floor, WATER_Y - 0.07 - hi.y));
+    // мягко выходим из объёма препятствия, если всё же задели серединой или хвостом
+    const n = Swimmer.n, tail = Swimmer.p;
+    for (const o of this.obstacles) {
+      const gap = obstacleGap(o, pos, n) - r.side * 0.8;
+      if (gap < 0) pos.addScaledVector(n, Math.min(-gap, 0.7 * dt));
+      const tailGap = obstacleGap(o, tail.copy(pos).addScaledVector(f, -r.back * 0.8), n);
+      if (tailGap < 0) pos.addScaledVector(n, Math.min(-tailGap, 0.5 * dt));
+    }
+  }
+}
+Object.assign(Swimmer, {
+  p: V3(), n: V3(), desired: V3(), avoid: V3(), fwd: V3(), axisF: V3(), axisU: V3(), axisR: V3(), lo: V3(), hi: V3(),
+  probes: [V3(), V3(), V3(), V3(), V3()], euler: new THREE.Euler(), axes: ['x', 'y', 'z'],
+});
+
+/* ========================= 12. Краб ========================= */
+// Локально: +Z — «лицо», ±X — бока. Краб ходит боком; ноги решаются обратной кинематикой.
+const CRAB_ROUTE = [
+  // [x, z, пауза (с), жест]
+  [-1.34, 1.12, 2.4, 'claw'], [-1.02, 0.68, 0, null], [-0.45, 0.12, 3.2, 'look'], [0.28, 0.66, 0, null],
+  [1.28, 0.8, 2.0, 'claw'], [1.8, 0.88, 2.6, 'look'], [1.22, 0.96, 0, null], [0.1, 1.0, 1.3, 'look'], [-0.82, 1.2, 0, null],
+];
+
+function makeCrabShellMaterial(key, base, dark, light, grooves) {
+  const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.36, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.3 });
+  return patchMaterial(m, {
+    key, caustics: 0.55,
+    uniforms: { uBase: { value: new THREE.Color(base) }, uDark: { value: new THREE.Color(dark) }, uLight: { value: new THREE.Color(light) }, uGroove: { value: grooves ? 1 : 0 } },
+    // узор привязан к самой детали и не растягивается вместе с масштабом сегмента
+    vertexPars: 'varying vec3 vRest;', vertexCode: 'vRest = position * vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz));',
+    fragmentPars: 'uniform vec3 uBase; uniform vec3 uDark; uniform vec3 uLight; uniform float uGroove; varying vec3 vRest; float aqH;',
+    colorCode: /* glsl */`
+      {
+        float a = fbm(vRest * 26.0), b = vnoise(vRest * 70.0);
+        vec3 col = mix(uBase, uDark, smoothstep(0.42, 0.68, a));
+        col = mix(col, uLight, smoothstep(0.7, 0.86, b) * 0.75);
+        col = mix(col, uLight * 1.25, (1.0 - smoothstep(-0.06, -0.01, vRest.y)) * 0.7 * uGroove);   // светлое брюшко
+        // неглубокая сегментация панциря
+        float seg = 1.0 - smoothstep(0.0, 0.007, abs(abs(vRest.x) - 0.075 - 0.03 * sin(vRest.z * 22.0)));
+        float mid = 1.0 - smoothstep(0.0, 0.006, abs(vRest.z + 0.02 - 2.2 * vRest.x * vRest.x));
+        col *= 1.0 - 0.4 * max(seg, mid) * step(0.0, vRest.y) * uGroove;
+        diffuseColor.rgb = col;
+        aqH = a + b * 0.4;
+      }`,
+    bumpCode: 'normal = aqBump(-vViewPosition, normal, aqH, 0.006);',
+  });
+}
+
+function createCrab() {
+  const root = new THREE.Group();
+  root.name = 'crab';
+  const body = new THREE.Group();
+  body.name = 'crab-body';
+  root.add(body);
+  const shell = makeCrabShellMaterial('crab-shell', 0x9c3b1d, 0x521a0c, 0xd9874a, true);
+  const limb = makeCrabShellMaterial('crab-shell', 0xa6461f, 0x5e210e, 0xe0975a, false);
+  const tipMat = new THREE.MeshPhysicalMaterial({ color: 0x2a0f08, roughness: 0.3, clearcoat: 0.6 });
+  const eyeMat = new THREE.MeshPhysicalMaterial({ color: 0x050506, roughness: 0.04, clearcoat: 1 });
+  const add = (parent, geo, mat, x = 0, y = 0, z = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  };
+
+  // --- панцирь: приплюснутый, с зубчиками по переднему краю
+  const carapace = new THREE.SphereGeometry(1, 64, 40);
+  const p = carapace.attributes.position, v = V3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const x = Math.sign(v.x) * Math.pow(Math.abs(v.x), 0.82), z = Math.sign(v.z) * Math.pow(Math.abs(v.z), 0.92);
+    let y = v.y > 0 ? v.y * 0.95 : v.y * 0.6;
+    let k = 1;
+    const ang = Math.atan2(x, z);
+    if (z > 0.1) k += 0.075 * Math.pow(Math.abs(Math.sin(ang * 9)), 3) * Math.exp(-y * y * 18);
+    const widen = 1 + 0.14 * z;                                     // спереди шире
+    y += 0.05 * noise3(x * 3 + 2, v.y * 3, z * 3) * Math.max(v.y, 0);
+    p.setXYZ(i, x * 0.205 * k * widen, y * 0.092, z * 0.148 * k);
+  }
+  carapace.computeVertexNormals();
+  add(body, carapace, shell);
+  for (let i = 0; i < 16; i++) {                                    // бугорки
+    const x = rr(-0.13, 0.13), z = rr(-0.09, 0.08);
+    const y = 0.084 * Math.sqrt(Math.max(0.05, 1 - (x / 0.215) ** 2 - (z / 0.152) ** 2));
+    add(body, new THREE.SphereGeometry(rr(0.006, 0.012), 10, 8), shell, x, y, z).scale.y = 0.6;
+  }
+
+  // конечность-сегмент: сужающийся цилиндр вдоль +Y от 0 до 1
+  const segGeo = (r0, r1) => {
+    const g = new THREE.CylinderGeometry(r1, r0, 1, 12, 3);
+    g.translate(0, 0.5, 0);
+    const q = g.attributes.position;
+    for (let i = 0; i < q.count; i++) {                             // лёгкое вздутие посередине
+      const y = q.getY(i), s = 1 + 0.18 * Math.sin(Math.PI * y);
+      q.setX(i, q.getX(i) * s); q.setZ(i, q.getZ(i) * s);
+    }
+    g.computeVertexNormals();
+    return g;
+  };
+  const span = (mesh, a, b) => {
+    const d = v.subVectors(b, a), len = d.length();
+    mesh.position.copy(a);
+    mesh.quaternion.setFromUnitVectors(UP, d.divideScalar(len || 1));
+    mesh.scale.set(1, len, 1);
+  };
+
+  // --- глазные стебельки и ротовые части
+  const stalks = [-1, 1].map(s => {
+    const g = new THREE.Group();
+    g.position.set(s * 0.052, 0.038, 0.128);
+    const top = V3(s * 0.018, 0.062, 0.026);
+    const stem = add(g, segGeo(0.014, 0.011), limb);
+    span(stem, V3(), top);
+    add(g, new THREE.SphereGeometry(0.023, 20, 14), eyeMat, top.x, top.y + 0.008, top.z);
+    const spark = add(g, new THREE.SphereGeometry(0.0046, 8, 6), new THREE.MeshBasicMaterial({ color: 0xdfeeff }), top.x + 0.006, top.y + 0.019, top.z + 0.019);
+    spark.castShadow = false;
+    body.add(g);
+    return g;
+  });
+  const mouth = [-1, 1].map(s => {
+    const m = add(body, new THREE.SphereGeometry(0.024, 14, 10), limb, s * 0.021, -0.028, 0.136);
+    m.scale.set(0.75, 1.3, 0.45);
+    return m;
+  });
+  for (const s of [-1, 1]) {                                        // усики
+    const c = new THREE.QuadraticBezierCurve3(V3(s * 0.018, 0.012, 0.148), V3(s * 0.035, 0.05, 0.2), V3(s * 0.07, 0.04, 0.235));
+    add(body, new THREE.TubeGeometry(c, 16, 0.0028, 5), tipMat);
+  }
+
+  // --- клешни на членистых «руках»
+  const claws = [-1, 1].map(s => {
+    const size = s > 0 ? 1.16 : 0.9;                                // правая крупнее
+    const arm = new THREE.Group();
+    arm.position.set(s * 0.14, -0.022, 0.088);
+    const elbow = V3(s * 0.12, 0.012, 0.062);
+    const wrist = V3(s * 0.095, 0.03, 0.17);
+    span(add(arm, segGeo(0.027, 0.03), limb), V3(), elbow);
+    add(arm, new THREE.SphereGeometry(0.033, 14, 10), limb, elbow.x, elbow.y, elbow.z);
+    span(add(arm, segGeo(0.027, 0.033), limb), elbow, wrist);
+    const hand = new THREE.Group();
+    hand.position.copy(wrist);
+    hand.rotation.y = -s * 0.75;                                    // ладони смотрят внутрь
+    hand.scale.setScalar(size);
+    const palm = add(hand, new THREE.SphereGeometry(1, 24, 18), shell, 0, 0, 0.055);
+    palm.scale.set(0.038, 0.05, 0.072);
+    const finger = (length, r, curve) => {
+      const c = new THREE.QuadraticBezierCurve3(V3(0, 0, 0), V3(0, curve * 1.5, length * 0.55), V3(0, curve * 0.2, length));
+      const g = new THREE.TubeGeometry(c, 16, r, 10, false);
+      const q = g.attributes.position, n = g.attributes.normal;
+      for (let i = 0; i < q.count; i++) {                           // сужаем к кончику
+        const ring = Math.floor(i / 11), k = 1 - ring / 16;
+        const off = r * (1 - (0.15 + 0.85 * k));
+        q.setXYZ(i, q.getX(i) - n.getX(i) * off, q.getY(i) - n.getY(i) * off, q.getZ(i) - n.getZ(i) * off);
+      }
+      const grp = new THREE.Group();
+      add(grp, g, limb);
+      const tip = add(grp, new THREE.ConeGeometry(r * 0.3, 0.022, 8), tipMat, 0, curve * 0.2, length + 0.008);
+      tip.rotation.x = Math.PI / 2 + (curve > 0 ? 0.5 : -0.5);
+      return grp;
+    };
+    const fixed = finger(0.085, 0.02, -0.018);
+    fixed.position.set(0, -0.022, 0.102);
+    const moving = finger(0.092, 0.018, 0.022);
+    moving.position.set(0, 0.02, 0.1);
+    hand.add(fixed, moving);
+    arm.add(hand);
+    body.add(arm);
+    return { arm, hand, moving, side: s, open: 0.12, lift: 0 };
+  });
+
+  // --- восемь ходильных ног
+  const L1 = 0.155, L2 = 0.125;
+  const gMerus = segGeo(0.024, 0.019), gProp = segGeo(0.019, 0.013), gDactyl = segGeo(0.012, 0.0025);
+  const gKnee = new THREE.SphereGeometry(0.022, 12, 9), gAnkle = new THREE.SphereGeometry(0.0145, 10, 8);
+  const dactylMat = new THREE.MeshPhysicalMaterial({ color: 0x6a2512, roughness: 0.3, clearcoat: 0.6 });
+  const legs = [];
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      legs.push({
+        side: s, index: i, group: (s > 0 ? i : i + 1) % 2,
+        hip: V3(s * 0.168, -0.03, 0.058 - i * 0.047),
+        home: V3(s * (0.37 + [0.0, 0.045, 0.04, 0.0][i]), 0, 0.105 - i * 0.092),
+        foot: V3(), from: V3(), swinging: false,
+        merus: add(root, gMerus, limb), prop: add(root, gProp, limb), dactyl: add(root, gDactyl, dactylMat),
+        knee: add(root, gKnee, limb), ankle: add(root, gAnkle, limb),
+      });
+      // сустав у панциря
+      add(body, new THREE.SphereGeometry(0.028, 12, 9), limb, s * 0.165, -0.03, 0.058 - i * 0.047);
+    }
+  }
+
+  const state = {
+    pos: V3(CRAB_ROUTE[0][0], 0, CRAB_ROUTE[0][1]), yaw: 0, speed: 0, target: 1, pause: 1.2, gesture: 'claw',
+    gestureTime: 0, phase: 0, pitch: 0, roll: 0, height: 0,
+  };
+  state.height = groundHeight(state.pos.x, state.pos.z) + 0.158;
+  body.position.set(state.pos.x, state.height, state.pos.z);
+  body.updateMatrixWorld();
+
+  const tmp = V3(), homeW = V3(), hipW = V3(), ankle = V3(), knee = V3(), dir = V3(), pole = V3(), move = V3();
+  const euler = new THREE.Euler();
+  const homeWorld = (leg, out) => {
+    out.copy(leg.home).applyAxisAngle(UP, state.yaw).add(state.pos);
+    out.x = clamp(out.x, -IN.x + 0.04, IN.x - 0.04);
+    out.z = clamp(out.z, -IN.z + 0.04, IN.z - 0.04);
+    out.y = groundHeight(out.x, out.z) - 0.012;
+    return out;
+  };
+  legs.forEach(l => homeWorld(l, l.foot));
+
+  function update(dt, t, avoid) {
+    // --- маршрут, паузы, повороты
+    const way = CRAB_ROUTE[state.target];
+    move.set(way[0] - state.pos.x, 0, way[1] - state.pos.z);
+    const dist = move.length();
+    let targetSpeed = 0, yawError = 0;
+    if (state.pause > 0) {
+      state.pause -= dt;
+      state.gestureTime += dt;
+    } else if (dist < 0.07) {
+      state.pause = way[2];
+      state.gesture = way[3];
+      state.gestureTime = 0;
+      state.target = (state.target + 1) % CRAB_ROUTE.length;
+    } else {
+      move.divideScalar(dist);
+      if (avoid) {                                                 // обходим улитку
+        tmp.set(state.pos.x - avoid.x, 0, state.pos.z - avoid.z);
+        const d = tmp.length();
+        if (d < 0.75) move.addScaledVector(tmp.normalize(), (0.75 - d) * 2.4).normalize();
+      }
+      const a = Math.atan2(-move.z, move.x);
+      // из двух боковых вариантов выбираем тот, где краб смотрит к зрителю
+      const score = yaw => Math.abs(shortestAngle(state.yaw, yaw)) - Math.cos(yaw) * 1.3;
+      const best = score(a) < score(a + Math.PI) ? a : a + Math.PI;
+      yawError = shortestAngle(state.yaw, best);
+      targetSpeed = Math.abs(yawError) < 0.55 ? 0.21 * clamp(dist * 3 + 0.3, 0.3, 1) : 0;
+    }
+    const yawStep = clamp(yawError * 3, -1.3, 1.3) * dt;
+    state.yaw += yawStep;
+    state.speed += (targetSpeed - state.speed) * kExp(5, dt);
+    state.pos.addScaledVector(move, state.speed * dt * (targetSpeed > 0 ? 1 : 0));
+    state.pos.x = clamp(state.pos.x, -IN.x + 0.5, IN.x - 0.5);
+    state.pos.z = clamp(state.pos.z, -IN.z + 0.4, IN.z - 0.36);
+
+    // --- положение корпуса по высоте дна
+    const hx = 0.24, hz = 0.16, c = Math.cos(state.yaw), s = Math.sin(state.yaw);
+    const px = state.pos.x, pz = state.pos.z;
+    const hR = groundHeight(px + hx * c, pz - hx * s), hL = groundHeight(px - hx * c, pz + hx * s);
+    const hF = groundHeight(px + hz * s, pz + hz * c), hB = groundHeight(px - hz * s, pz - hz * c);
+    state.height += ((hR + hL + hF + hB) / 4 + 0.158 - state.height) * kExp(6, dt);
+    state.roll += (Math.atan2(hR - hL, hx * 2) * 0.75 - state.roll) * kExp(4, dt);
+    state.pitch += (-Math.atan2(hF - hB, hz * 2) * 0.75 - state.pitch) * kExp(4, dt);
+    body.position.set(state.pos.x, state.height + Math.sin(state.phase * TAU * 2) * 0.006 * Math.min(1, state.speed * 6), state.pos.z);
+    body.quaternion.setFromEuler(euler.set(state.pitch - 0.05, state.yaw, state.roll, 'YXZ'));
+    body.updateMatrixWorld();
+
+    // --- походка: две чередующиеся четвёрки ног, опорные стоят неподвижно
+    const STRIDE = 0.105;
+    let worst = 0, anySwing = false;
+    for (const leg of legs) {
+      homeWorld(leg, homeW);
+      worst = Math.max(worst, Math.hypot(leg.foot.x - homeW.x, leg.foot.z - homeW.z));
+      anySwing = anySwing || leg.swinging;
+    }
+    const drive = Math.max(state.speed, Math.abs(yawStep / Math.max(dt, 1e-4)) * 0.2, worst > 0.085 || anySwing ? 0.11 : 0);
+    if (drive > 0.012) state.phase = (state.phase + drive * dt / (STRIDE * 2)) % 1;
+    for (const leg of legs) {
+      const local = (state.phase + (leg.group ? 0.5 : 0)) % 1;
+      const swing = drive > 0.012 && local < 0.5;
+      homeWorld(leg, homeW);
+      if (swing) {
+        if (!leg.swinging) { leg.from.copy(leg.foot); leg.swinging = true; leg.startPhase = local; }
+        const u = clamp((local - leg.startPhase) / Math.max(0.5 - leg.startPhase, 1e-3), 0, 1);
+        if (state.speed > 0.02) homeW.addScaledVector(move, STRIDE * (1.5 - u));
+        homeW.y = groundHeight(homeW.x, homeW.z) - 0.012;
+        leg.foot.lerpVectors(leg.from, homeW, u * u * (3 - 2 * u));
+        leg.foot.y += Math.sin(Math.PI * u) * 0.07;
+      } else if (leg.swinging) {
+        leg.swinging = false;
+        leg.foot.y = groundHeight(leg.foot.x, leg.foot.z) - 0.012;
+      }
+      // обратная кинематика: тазик → колено → голеностоп → кончик
+      hipW.copy(leg.hip).applyMatrix4(body.matrixWorld);
+      tmp.subVectors(hipW, leg.foot).setY(0).normalize();
+      ankle.copy(leg.foot).addScaledVector(tmp, 0.028);
+      ankle.y += 0.085;
+      dir.subVectors(ankle, hipW);
+      let d = dir.length();
+      dir.divideScalar(d || 1);
+      d = clamp(d, Math.abs(L1 - L2) + 0.01, L1 + L2 - 0.002);
+      ankle.copy(hipW).addScaledVector(dir, d);
+      const along = (L1 * L1 - L2 * L2 + d * d) / (2 * d);
+      const lift = Math.sqrt(Math.max(L1 * L1 - along * along, 0));
+      pole.copy(UP).addScaledVector(dir, -dir.y).normalize();
+      knee.copy(hipW).addScaledVector(dir, along).addScaledVector(pole, lift);
+      span(leg.merus, hipW, knee);
+      span(leg.prop, knee, ankle);
+      span(leg.dactyl, ankle, leg.foot);
+      leg.knee.position.copy(knee);
+      leg.ankle.position.copy(ankle);
+    }
+
+    // --- клешни, глаза, ротовые части
+    const resting = state.pause > 0;
+    for (const claw of claws) {
+      let open = 0.1 + 0.06 * Math.sin(t * 1.7 + claw.side), lift = 0;
+      if (resting && state.gesture === 'claw' && claw.side > 0 && state.gestureTime < 2.2) {
+        const g = state.gestureTime;
+        lift = Math.sin(Math.PI * clamp(g / 2.2, 0, 1)) * 0.62;
+        open = 0.12 + 0.55 * Math.abs(Math.sin(g * 4.2)) * smooth(g, 0.2, 0.6) * (1 - smooth(g, 1.7, 2.1));
+      } else if (resting && state.gesture === 'look' && claw.side < 0) {
+        lift = Math.max(0, Math.sin(state.gestureTime * 3.1)) * 0.22;           // подносит корм ко рту
+      }
+      claw.open += (open - claw.open) * kExp(10, dt);
+      claw.lift += (lift - claw.lift) * kExp(6, dt);
+      claw.arm.rotation.x = -claw.lift + Math.sin(t * 0.9 + claw.side * 2) * 0.03;
+      claw.arm.rotation.y = -claw.side * claw.lift * 0.25;
+      claw.moving.rotation.x = -claw.open;
+    }
+    const curious = resting && state.gesture === 'look' ? 1 : 0.35;
+    stalks.forEach((st, i) => {
+      st.rotation.x = Math.sin(t * 1.3 + i * 2.1) * 0.14 * curious;
+      st.rotation.z = Math.sin(t * 0.9 + i * 4.0) * 0.2 * curious;
+    });
+    mouth.forEach((m, i) => { m.position.x = (i ? 1 : -1) * (0.021 + Math.max(0, Math.sin(t * 6.5 + i * 2)) * 0.006); });
+  }
+  update(1 / 60, 0);
+  return { group: root, state, legs, update, position: state.pos };
+}
+
+/* ========================= 13. Улитки ========================= */
+// Раковина — трубка по логарифмической спирали с расширяющимся сечением и ростовыми рёбрами
+function makeShellGeometry({ turns = 3.4, rEnd = 0.088, growth = 2.15, rise = 0.78, squash = 0.86 }) {
+  const samples = 210, around = 24, b = Math.log(growth) / TAU, total = turns * TAU;
+  const pos = [], uv = [], idx = [];
+  for (let i = 0; i <= samples; i++) {
+    const th = i / samples * total;
+    const r = rEnd * Math.exp(-b * (total - th));
+    const ridge = 1 + 0.035 * Math.pow(Math.abs(Math.sin(th * 11)), 6) + 0.012 * Math.sin(th * 41);
+    const R = r * 0.93, axis = rise * (rEnd - r);                 // вершина вытянута вдоль оси
+    const ang = th - total - Math.PI * 0.56;                      // устье смотрит вниз-вперёд
+    const flare = 1 + 0.12 * smooth(i / samples, 0.95, 1);
+    for (let j = 0; j <= around; j++) {
+      const ph = j / around * TAU, rr_ = r * ridge * flare;
+      const radial = R + rr_ * Math.cos(ph);
+      pos.push(radial * Math.cos(ang), radial * Math.sin(ang), axis + rr_ * Math.sin(ph) * squash);
+      uv.push(th / total, j / around);
+    }
+  }
+  const row = around + 1;
+  for (let i = 0; i < samples; i++) for (let j = 0; j < around; j++) {
+    const a = i * row + j, c = a + row;
+    idx.push(a, c, c + 1, a, c + 1, a + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+function makeShellMaterial(key, colors, style) {
+  const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.33, clearcoat: 0.7, clearcoatRoughness: 0.2, side: THREE.DoubleSide });
+  return patchMaterial(m, {
+    key, caustics: 0.55,
+    uniforms: {
+      uA: { value: new THREE.Color(colors[0]) }, uB: { value: new THREE.Color(colors[1]) },
+      uC: { value: new THREE.Color(colors[2]) }, uStyle: { value: style },
+    },
+    vertexPars: 'varying vec2 vShell;', vertexCode: 'vShell = uv;',
+    fragmentPars: 'uniform vec3 uA; uniform vec3 uB; uniform vec3 uC; uniform float uStyle; varying vec2 vShell; float aqH;',
+    colorCode: /* glsl */`
+      {
+        float t = vShell.x, a = vShell.y;
+        float growth = sin(t * 3.4 * 6.2831 * 9.0 + fbm(vec3(a * 9.0, t * 40.0, 1.0)) * 3.0);
+        vec3 col = mix(uA, uB, smoothstep(0.1, 0.9, 0.5 + 0.5 * growth) * 0.55);
+        if (uStyle < 0.5) {
+          // янтарная: широкие тёплые пояса
+          float band = smoothstep(0.55, 0.8, sin(a * 6.2831 * 2.0 + 0.6));
+          col = mix(col, uC, band * 0.75);
+        } else {
+          // оливковая: тёмные спиральные полосы и крапинки
+          float stripe = smoothstep(0.62, 0.86, sin(a * 6.2831 * 5.0 + 0.4 * sin(t * 60.0)));
+          float speck = smoothstep(0.7, 0.82, vnoise(vec3(t * 260.0, a * 46.0, 3.0)));
+          col = mix(col, uC, max(stripe, speck * 0.85));
+        }
+        col *= mix(0.62, 1.0, smoothstep(0.35, 0.75, t));
+        col = mix(col, col * 1.6 + 0.05, smoothstep(0.975, 1.0, t) * 0.6);
+        col *= 0.88 + 0.24 * fbm(vec3(t * 90.0, a * 14.0, 0.0));
+        if (!gl_FrontFacing) col = uA * 0.22;
+        diffuseColor.rgb = col;
+        aqH = growth * 0.4 + vnoise(vec3(t * 200.0, a * 30.0, 0.0)) * 0.3;
+      }`,
+    bumpCode: 'normal = aqBump(-vViewPosition, normal, aqH, 0.0025);',
+    emissiveCode: 'totalEmissiveRadiance += diffuseColor.rgb * 0.05;',
+  });
+}
+
+function makeSoftMaterial(key, color, spot) {
+  const uniforms = {
+    uTime: SHARED.uTime, uWave: { value: 1 }, uSpot: { value: new THREE.Color(spot) },
+  };
+  const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.36, clearcoat: 0.65, clearcoatRoughness: 0.25 });
+  patchMaterial(m, {
+    key, caustics: 0.5, uniforms,
+    vertexPars: 'uniform float uTime; uniform float uWave; varying vec3 vRest; varying vec3 vRestN;',
+    vertexCode: /* glsl */`
+      vRest = position; vRestN = normal;
+      // перистальтика: волны мышц пробегают по краю ноги
+      float edge = 1.0 - smoothstep(0.0, 0.05, position.y);
+      transformed.z *= 1.0 + 0.09 * edge * sin(position.x * 52.0 - uTime * 3.4) * uWave;
+      transformed.y *= 1.0 + 0.05 * sin(position.x * 30.0 - uTime * 2.3) * uWave;`,
+    fragmentPars: 'uniform float uTime; uniform float uWave; uniform vec3 uSpot; varying vec3 vRest; varying vec3 vRestN;',
+    colorCode: /* glsl */`
+      {
+        float n = vnoise(vRest * 90.0) * 0.65 + vnoise(vRest * 210.0) * 0.35, m2 = fbm(vRest * 30.0);
+        float sole = step(vRestN.y, -0.85);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uSpot, smoothstep(0.6, 0.76, n) * mix(0.75, 0.2, sole));
+        diffuseColor.rgb *= 0.8 + 0.4 * m2;
+        if (sole > 0.5) {                    // подошва: светлее, с бегущими мышечными волнами и тёмной каймой
+          float wave = sin(vRest.x * 95.0 - uTime * 3.0 + abs(vRest.z) * 55.0);
+          diffuseColor.rgb *= 1.18 + 0.3 * wave * (1.0 - smoothstep(0.02, 0.06, abs(vRest.z))) * uWave;
+          diffuseColor.rgb *= 1.0 - 0.45 * smoothstep(0.038, 0.064, abs(vRest.z));
+        }
+      }`,
+    emissiveCode: 'totalEmissiveRadiance += diffuseColor.rgb * 0.06;',
+  });
+  return m;
+}
+
+// Нога-подошва с приподнятой головой (плоский низ на y = 0)
+function makeFootGeometry() {
+  const nx = 70, nt = 28, pos = [], idx = [];
+  const half = curveTable([[-0.235, 0.004], [-0.19, 0.03], [-0.1, 0.056], [0.02, 0.07], [0.12, 0.072], [0.19, 0.064], [0.232, 0.036], [0.246, 0.004]]);
+  const high = curveTable([[-0.235, 0.006], [-0.17, 0.028], [-0.06, 0.055], [0.04, 0.06], [0.1, 0.062], [0.17, 0.086], [0.215, 0.068], [0.246, 0.006]]);
+  for (let i = 0; i <= nx; i++) {
+    const x = lerp(-0.235, 0.246, i / nx), w = half(x), h = high(x);
+    for (let j = 0; j <= nt; j++) {                              // свод
+      const a = j / nt * Math.PI;
+      pos.push(x, 0.01 + Math.pow(Math.sin(a), 0.8) * h, Math.cos(a) * w * (1 - 0.12 * Math.sin(a)));
+    }
+  }
+  const row = nt + 1;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nt; j++) {
+    const a = i * row + j, c = a + row;
+    idx.push(a, c, c + 1, a, c + 1, a + 1);
+  }
+  const dome = new THREE.BufferGeometry();
+  dome.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  dome.setIndex(idx);
+  dome.computeVertexNormals();
+  // плоская подошва с закруглёнными краями
+  const sp = [], si = [];
+  const rows = 8;
+  for (let i = 0; i <= nx; i++) {
+    const x = lerp(-0.235, 0.246, i / nx), w = half(x);
+    for (let j = 0; j <= rows; j++) {
+      const k = j / rows * 2 - 1;
+      sp.push(x, 0.01 * Math.pow(Math.abs(k), 4), k * w);
+    }
+  }
+  const r2 = rows + 1;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < rows; j++) {
+    const a = i * r2 + j, c = a + r2;
+    si.push(a, c, c + 1, a, c + 1, a + 1);
+  }
+  const sole = new THREE.BufferGeometry();
+  sole.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+  sole.setIndex(si);
+  sole.computeVertexNormals();
+  return mergeGeometries([dome, sole]);
+}
+
+function makeSnail({ name, shellColors, shellStyle, bodyColor, spotColor, shellPose, shellScale, turns }) {
+  const group = new THREE.Group();
+  group.name = name;
+  const soft = makeSoftMaterial('soft-' + name, bodyColor, spotColor);
+  const add = (parent, geo, mat, x = 0, y = 0, z = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  };
+  add(group, makeFootGeometry(), soft);
+  const shellGroup = new THREE.Group();
+  const shell = add(shellGroup, makeShellGeometry({ turns }), makeShellMaterial('shell-' + name, shellColors, shellStyle));
+  shell.scale.setScalar(shellScale);
+  shellGroup.position.set(...shellPose.position);
+  shellGroup.rotation.set(...shellPose.rotation);
+  group.add(shellGroup);
+  // стебелёк, связывающий раковину с телом
+  const neck = add(group, new THREE.SphereGeometry(1, 20, 14), soft, shellPose.position[0] + 0.03, 0.055, 0);
+  neck.scale.set(0.085, 0.05, 0.052);
+
+  const tentacles = [-1, 1].map(s => {
+    const pivot = new THREE.Group();
+    pivot.position.set(0.2, 0.07, s * 0.027);
+    const curve = new THREE.CatmullRomCurve3([V3(), V3(0.045, 0.024, s * 0.022), V3(0.095, 0.042, s * 0.05), V3(0.14, 0.045, s * 0.074)]);
+    const g = new THREE.TubeGeometry(curve, 24, 0.0105, 9, false);
+    const q = g.attributes.position, n = g.attributes.normal;
+    for (let i = 0; i < q.count; i++) {
+      const k = Math.floor(i / 10) / 24, off = 0.0105 * 0.78 * k;
+      q.setXYZ(i, q.getX(i) - n.getX(i) * off, q.getY(i) - n.getY(i) * off, q.getZ(i) - n.getZ(i) * off);
+    }
+    add(pivot, g, soft);
+    add(pivot, new THREE.SphereGeometry(0.0035, 8, 6), soft, 0.14, 0.045, s * 0.074);
+    add(pivot, new THREE.SphereGeometry(0.0085, 10, 8), new THREE.MeshPhysicalMaterial({ color: 0x08080a, roughness: 0.1, clearcoat: 1 }), 0.018, 0.02, s * 0.012);
+    group.add(pivot);
+    return pivot;
+  });
+  // маленький рот на подошве у головы (виден сквозь стекло)
+  const mouth = add(group, new THREE.CircleGeometry(0.012, 18), new THREE.MeshStandardMaterial({ color: 0x6e4a3c, roughness: 0.6 }), 0.2, -0.0006, 0);
+  mouth.rotation.x = Math.PI / 2;
+  mouth.castShadow = false;
+
+  return {
+    group, soft, tentacles, mouth,
+    animate(t, phase) {
+      tentacles.forEach((p, i) => {
+        p.rotation.y = Math.sin(t * 0.83 + i * 2.4 + phase) * 0.26 + Math.sin(t * 2.1 + i) * 0.06;
+        p.rotation.z = Math.sin(t * 0.61 + i * 3.7 + phase) * 0.2;
+        p.scale.x = 1 + Math.sin(t * 0.47 + i * 1.3 + phase) * 0.14;
+      });
+      const chew = Math.max(0, Math.sin(t * 2.6 + phase));
+      mouth.scale.set(0.6 + chew * 0.5, 0.3 + chew * 0.7, 1);
+    },
+  };
+}
+
+// Улитка А: ползает по дну переднего плана и перебирается через плоские камешки
+function createBottomSnail() {
+  const snail = makeSnail({
+    name: 'snail-bottom', shellColors: [0xc9822f, 0x8a4a14, 0x55280c], shellStyle: 0, bodyColor: 0x8f7d68, spotColor: 0x4a3d30,
+    shellPose: { position: [-0.055, 0.19, 0], rotation: [0.16, -0.12, 0.3] }, shellScale: 1.08, turns: 3.3,
+  });
+  const route = new THREE.CatmullRomCurve3([
+    V3(0.3, 0, 1.52), V3(0.95, 0, 1.6), V3(1.6, 0, 1.52), V3(1.95, 0, 1.4), V3(1.5, 0, 1.36), V3(0.8, 0, 1.4),
+  ], true, 'centripetal');
+  const length = route.getLength();
+  // камешки на пути
+  const stones = [[0.82, 1.585, 0.14, 0.07], [1.86, 1.47, 0.12, 0.055], [1.12, 1.375, 0.11, 0.05]];
+  const rocks = new THREE.Group();
+  rocks.name = 'snail-stones';
+  const rockMat = makeStoneMaterial({ key: 'snail-stone', roughness: 0.82, caustics: 0.85, grain: 2.0, vertexColors: true, bump: 0.008 });
+  stones.forEach(([x, z, r, h], i) => {
+    const geo = makePebbleGeometry(61 + i * 3, 0.12, 1.0);
+    const col = new THREE.Color([0x9a8a70, 0x66707a, 0x7a6450][i]), c = geo.attributes.color;
+    for (let k = 0; k < c.count; k++) c.setXYZ(k, c.getX(k) * col.r, c.getY(k) * col.g, c.getZ(k) * col.b);
+    const m = new THREE.Mesh(geo, rockMat);
+    m.position.set(x, groundHeight(x, z) - 0.035, z);
+    m.scale.set(r, h, r * 0.9);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    rocks.add(m);
+  });
+  const height = (x, z) => {
+    let y = groundHeight(x, z) - 0.012;
+    for (const [sx, sz, r, h] of stones) {
+      const d2 = ((x - sx) ** 2 + (z - sz) ** 2) / (r * r * 1.35);
+      if (d2 < 1) y = Math.max(y, groundHeight(sx, sz) - 0.035 + h * Math.sqrt(1 - d2));
+    }
+    return y;
+  };
+  let travel = 0.1;
+  const p = V3(), tan = V3(), basisX = V3(), basisY = V3(), basisZ = V3(), m = new THREE.Matrix4();
+  let y = height(0.3, 1.52), pitch = 0;
+  const position = V3();
+  function update(dt, t, neighbour) {
+    const pulse = 1 + Math.sin(t * 2.3) * 0.35;                     // толчками, как настоящая улитка
+    // рядом краб — замирает и пережидает
+    const near = neighbour ? Math.hypot(neighbour.x - position.x, neighbour.z - position.z) : 9;
+    travel = (travel + 0.033 * pulse * smooth(near, 0.5, 0.75) * dt / length) % 1;
+    route.getPointAt(travel, p);
+    route.getPointAt((travel + 0.004) % 1, tan).sub(p).setY(0).normalize();   // без временных объектов
+    const ahead = height(p.x + tan.x * 0.17, p.z + tan.z * 0.17), back = height(p.x - tan.x * 0.17, p.z - tan.z * 0.17);
+    const targetY = Math.max(height(p.x, p.z), (ahead + back) / 2);
+    y += (targetY - y) * kExp(3, dt);
+    pitch += (Math.atan2(ahead - back, 0.34) - pitch) * kExp(2.5, dt);
+    basisX.set(tan.x * Math.cos(pitch), Math.sin(pitch), tan.z * Math.cos(pitch)).normalize();
+    basisZ.crossVectors(basisX, UP).normalize();
+    basisY.crossVectors(basisZ, basisX);
+    m.makeBasis(basisX, basisY, basisZ);
+    snail.group.quaternion.setFromRotationMatrix(m);
+    snail.group.position.set(p.x, y, p.z);
+    position.set(p.x, y, p.z);
+    snail.animate(t, 0);
+  }
+  update(0, 0);
+  return { group: snail.group, rocks, update, position };
+}
+
+// Улитка Б: на внутренней стороне переднего стекла, подошвой к наблюдателю
+function createGlassSnail() {
+  const snail = makeSnail({
+    name: 'snail-glass', shellColors: [0xd8d09a, 0xa9a45c, 0x2b2812], shellStyle: 1, bodyColor: 0x9c917a, spotColor: 0x4f4836,
+    // раковина развёрнута к стеклу боком, чтобы спираль читалась снаружи
+    shellPose: { position: [-0.085, 0.165, 0.062], rotation: [-1.1, -0.08, 0.34] }, shellScale: 1.06, turns: 3.5,
+  });
+  snail.group.scale.setScalar(0.86);
+  const a = V3(2.12, 0.86, 0), b = V3(2.74, 1.52, 0);
+  const pathDir = b.clone().sub(a), length = pathDir.length();
+  pathDir.divideScalar(length);
+  const baseAngle = Math.atan2(pathDir.y, pathDir.x);
+  let s = 0.18, sign = 1, turn = 0, heading = baseAngle;
+  const X = V3(), Y = V3(0, 0, -1), Z = V3(), m = new THREE.Matrix4(), position = V3();
+  function update(dt, t) {
+    const want = sign > 0 ? baseAngle : baseAngle + Math.PI;
+    if (turn > 0) {                                                 // медленный разворот на конце пути
+      turn = Math.max(0, turn - dt / 7);
+      heading = want - Math.PI * turn * turn * (3 - 2 * turn);
+    } else {
+      s += sign * 0.0115 * (1 + Math.sin(t * 1.9) * 0.5) * dt / length;
+      heading = want + Math.sin(t * 0.21) * 0.12;
+      if (s > 1) { s = 1; sign = -1; turn = 1; }
+      if (s < 0) { s = 0; sign = 1; turn = 1; }
+    }
+    position.copy(a).lerp(b, clamp(s, 0, 1));
+    position.z = IN.z - 0.0012;                                     // подошва вплотную к стеклу
+    X.set(Math.cos(heading), Math.sin(heading), 0);
+    Z.crossVectors(X, Y);
+    m.makeBasis(X, Y, Z);
+    snail.group.quaternion.setFromRotationMatrix(m);
+    snail.group.position.copy(position);
+    snail.animate(t, 2.0);
+  }
+  update(0, 0);
+  return { group: snail.group, update, position };
+}
+
+/* ========================= 14. Сцена, камера, интерфейс, цикл ========================= */
+function main() {
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 1.08;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.setClearColor(0x04080d, 1);
+  document.body.appendChild(renderer.domElement);
+  renderer.domElement.setAttribute('aria-label', 'Living glass aquarium, drag to orbit, scroll or pinch to zoom');
+  renderer.domElement.setAttribute('role', 'img');
+
+  const env = createEnvironment(renderer);
+  const world = new THREE.Scene();       // всё непрозрачное и студия — в буфер, который видит вода
+  const overlay = new THREE.Scene();     // копия интерьера, вода, рама, пузыри, ближние стёкла
+  world.environment = env.envMap;
+  world.environmentIntensity = 0.95;
+
+  // --- свет: тёплый ключевой сверху, холодный контровой и мягкая подсветка спереди
+  const key = new THREE.DirectionalLight(0xfff0d8, 3.7);
+  key.position.copy(SHARED.uToLight.value).multiplyScalar(12).add(V3(0, 1.4, 0));
+  key.target.position.set(0, 1.4, 0);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  Object.assign(key.shadow.camera, { left: -5, right: 5, top: 4.2, bottom: -4.2, near: 5, far: 20 });
+  key.shadow.bias = -0.0004;
+  key.shadow.normalBias = 0.018;
+  const hemi = new THREE.HemisphereLight(0x9fcde2, 0x3b2f23, 0.66);
+  const rim = new THREE.DirectionalLight(0x6fb2ff, 0.75);
+  rim.position.set(6, 3.5, -7);
+  const fill = new THREE.DirectionalLight(0xd4e6ff, 0.55);
+  fill.position.set(-2, 3, 8);
+  world.add(key, key.target, hemi, rim, fill);
+  // тот же свет (без теней) для повторной отрисовки рамы поверх воды
+  overlay.environment = env.envMap;
+  overlay.environmentIntensity = 0.95;
+  for (const light of [key, hemi, rim, fill]) {
+    const copy = light.clone(false);
+    copy.castShadow = false;
+    overlay.add(copy);
+    if (light.target) { copy.target = light.target; }
+  }
+
+  // --- окружение и сам аквариум
+  const frameGroup = createTankFrame();
+  world.add(createBackdrop(), createPedestal(), frameGroup);
+  // чёрные бруски рамы рисуются ещё раз поверх воды, чтобы их края остались сглаженными
+  for (const bar of frameGroup.children) if (bar.userData.redraw) overlay.add(bar.clone());
+  const panes = createGlass(world, overlay, env);
+  for (const pane of panes) pane.near.renderOrder = 10;
+  const optics = createOptics(env, overlay);
+
+  // --- дно, декорации, фильтр, растения
+  const stones = createAccentStones();
+  world.add(createSubstrate(), createPebbles(), stones.group);
+  const castle = createCastle();
+  const filter = createFilter();
+  const plants = [createVallisneria(), createAnubias(), createJavaFern(), createCabomba()];
+  world.add(castle.group, filter.group);
+  for (const p of plants) world.add(p.group);
+  const bubbles = createBubbleSystem(optics, filter.outlet);
+  overlay.add(bubbles.mesh);
+  const particles = createParticles(240);
+  world.add(particles.points);
+
+  // --- обитатели: ровно четыре рыбы, один краб и две улитки
+  const obstacles = [...castle.colliders, ...filter.colliders, ...stones.colliders, ...plants.flatMap(p => p.colliders)];
+  const fish = [createGuppy(), createClownfish(), createAngelfish(), createBetta()];
+  const swimmers = fish.map(f => { world.add(f.group); return new Swimmer(f, obstacles); });
+  const crab = createCrab();
+  const snailFloor = createBottomSnail();
+  const snailGlass = createGlassSnail();
+  world.add(crab.group, snailFloor.group, snailFloor.rocks, snailGlass.group);
+
+  // --- моделирование: только это время движет всем живым
+  let time = 0;
+  function step(h) {
+    time += h;
+    SHARED.uTime.value = time;
+    for (const s of swimmers) s.update(h, time, swimmers);
+    crab.update(h, time, snailFloor.position);
+    snailFloor.update(h, time, crab.position);
+    snailGlass.update(h, time);
+    bubbles.update(h, time);
+  }
+  function advance(dt) {
+    const n = Math.max(1, Math.ceil(dt * 60 - 0.01));
+    for (let i = 0; i < n; i++) step(dt / n);
+    particles.update(dt, time);
+  }
+  for (let i = 0; i < 210; i++) advance(1 / 30);            // прогрев: столб пузырей и круги уже на месте
+
+  // --- камера: всегда снаружи стекла и тумбы
+  const camera = new THREE.PerspectiveCamera(33, 1, 0.1, 120);
+  const HOME_TARGET = V3(0, 2.12, 0);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  Object.assign(controls, {
+    enableDamping: true, dampingFactor: 0.08, rotateSpeed: 0.75, zoomSpeed: 0.9, panSpeed: 0.8,
+    minDistance: 2.2, maxDistance: 46, minPolarAngle: 0.12, maxPolarAngle: 1.7, screenSpacePanning: true,
+  });
+  const FORBIDDEN = { min: V3(-4.45, -3.3, -2.45), max: V3(4.45, 5.45, 2.45) };
+  const TARGET_BOX = { min: V3(-3.4, 0.3, -1.6), max: V3(3.4, 4.6, 1.6) };
+  const shift = V3(), away = V3(), AXES = ['x', 'y', 'z'];
+  function constrainCamera() {
+    const t = controls.target;
+    shift.copy(t).clamp(TARGET_BOX.min, TARGET_BOX.max).sub(t);
+    if (shift.lengthSq() > 0) { t.add(shift); camera.position.add(shift); }
+    // расстояние до выхода луча «цель → камера» из запретного объёма
+    away.subVectors(camera.position, t);
+    const dist = away.length();
+    away.divideScalar(dist);
+    let exit = Infinity;
+    for (const a of AXES) {
+      if (Math.abs(away[a]) > 1e-6) exit = Math.min(exit, ((away[a] > 0 ? FORBIDDEN.max[a] : FORBIDDEN.min[a]) - t[a]) / away[a]);
+    }
+    if (dist < exit) camera.position.copy(t).addScaledVector(away, exit);
+    camera.lookAt(t);
+  }
+
+  // исходный ракурс: чуть сверху, три четверти; расстояние подобрано так, чтобы аквариум помещался целиком
+  const homeView = () => {
+    const aspect = camera.aspect, portrait = aspect < 1;
+    const az = portrait ? -0.24 : -0.4, el = portrait ? 0.3 : 0.33;
+    const back = V3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+    const right = V3().crossVectors(UP, back).normalize(), up = V3().crossVectors(back, right);
+    const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), tanX = tanY * aspect;
+    let dist = 0;
+    const c = V3();
+    for (const x of [-4.1, 4.1]) for (const y of [-0.25, 5.1]) for (const z of [-2.1, 2.1]) {
+      c.set(x, y, z).sub(HOME_TARGET);
+      const depth = c.dot(back);
+      dist = Math.max(dist, depth + Math.abs(c.dot(right)) / (tanX * (portrait ? 0.98 : 0.95)), depth + Math.abs(c.dot(up)) / (tanY * 0.92));
+    }
+    return { position: back.multiplyScalar(dist).add(HOME_TARGET), target: HOME_TARGET };
+  };
+
+  let tween = null, userMoved = false;
+  controls.addEventListener('start', () => { userMoved = true; tween = null; });
+  function placeCamera() {
+    const v = homeView();
+    camera.position.copy(v.position);
+    controls.target.copy(v.target);
+    controls.update();
+  }
+  function resetView() {
+    userMoved = false;
+    const v = homeView();
+    const from = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+    const to = new THREE.Spherical().setFromVector3(v.position.clone().sub(v.target));
+    tween = { t: 0, from, to, fromTarget: controls.target.clone(), toTarget: v.target.clone() };
+  }
+  const sph = new THREE.Spherical();
+  function runTween(dt) {
+    if (!tween) return;
+    tween.t = Math.min(1, tween.t + dt / 0.9);
+    const k = tween.t * tween.t * (3 - 2 * tween.t), a = tween.from, b = tween.to;
+    let dTheta = b.theta - a.theta;
+    dTheta = Math.atan2(Math.sin(dTheta), Math.cos(dTheta));
+    sph.set(lerp(a.radius, b.radius, k), lerp(a.phi, b.phi, k), a.theta + dTheta * k);
+    controls.target.lerpVectors(tween.fromTarget, tween.toTarget, k);
+    camera.position.setFromSpherical(sph).add(controls.target);
+    if (tween.t >= 1) tween = null;
+  }
+
+  // --- размеры кадра и адаптивное качество
+  let quality = 0;
+  const RT_SCALE = [1, 1, 1, 1, 0.85, 0.72];
+  const RT_BUDGET = 1.7e6;                                // пикселей в буферах оптики на экранах с высокой плотностью
+  const size = new THREE.Vector2();
+  function resize() {
+    const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(w, h);
+    renderer.getDrawingBufferSize(size);
+    const k = RT_SCALE[quality] * Math.min(1, Math.sqrt(RT_BUDGET / (size.x * size.y)));
+    const rw = Math.max(2, Math.round(size.x * k)), rh = Math.max(2, Math.round(size.y * k));
+    optics.setSize(rw, rh);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    particles.uScale.value = rh / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    if (!userMoved) { tween = null; placeCamera(); }
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // порядок снижения: взвесь → тени → сглаживание → разрешение оптики
+  function lowerQuality() {
+    if (quality >= RT_SCALE.length - 1) return;
+    quality++;
+    if (quality === 1) particles.points.geometry.setDrawRange(0, 120);
+    if (quality === 2) {
+      key.shadow.mapSize.set(1024, 1024);
+      key.shadow.map?.dispose();
+      key.shadow.map = null;
+      shadowDirty = true;
+    }
+    if (quality === 3) optics.setSamples(2);
+    if (quality >= 4) resize();
+  }
+
+  // --- интерфейс: только сброс вида и пауза
+  let paused = false;
+  const btnPause = document.getElementById('btnPause');
+  const icoPause = document.getElementById('icoPause'), icoPlay = document.getElementById('icoPlay');
+  const pauseLabel = document.getElementById('pauseLabel');
+  function togglePause() {
+    paused = !paused;
+    btnPause.setAttribute('aria-pressed', String(paused));
+    icoPause.style.display = paused ? 'none' : '';
+    icoPlay.style.display = paused ? '' : 'none';
+    pauseLabel.textContent = paused ? 'Resume' : 'Pause';
+  }
+  btnPause.addEventListener('click', togglePause);
+  document.getElementById('btnReset').addEventListener('click', resetView);
+  window.addEventListener('keydown', e => {
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); togglePause(); }
+    else if (e.code === 'KeyR') resetView();
+  });
+
+  // --- кадр
+  let frameIndex = 0, shadowDirty = true;
+  function render() {
+    updateGlassVisibility(panes, camera);
+    camera.updateMatrixWorld();
+    optics.updateCamera(camera);
+
+    renderer.setRenderTarget(optics.causticRT);          // 1. каустики
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear();
+    renderer.render(optics.causticScene, optics.flatCam);
+    renderer.setClearColor(0x04080d, 1);
+
+    renderer.setRenderTarget(optics.sceneRT);            // 2. интерьер с тенями
+    renderer.shadowMap.needsUpdate = (frameIndex++ & 1) === 0 || shadowDirty;   // тени меняются медленно
+    shadowDirty = false;
+    renderer.render(world, camera);
+
+    renderer.setRenderTarget(optics.compositeRT);        // 3. вода, рама, пузыри и ближние стёкла
+    renderer.render(overlay, camera);
+
+    renderer.setRenderTarget(null);                      // 4. вывод на экран
+    renderer.render(optics.outputScene, optics.flatCam);
+  }
+
+  let last = performance.now(), frames = 0, windowTime = 0, warmup = 3, slow = 0;
+  function frame(now) {
+    const real = Math.min(Math.max((now - last) / 1000, 0), 0.5);
+    last = now;
+    const dt = Math.min(real, 0.05);                       // большие паузы не «перематывают» сцену
+    if (!paused && dt > 0) advance(dt);
+    runTween(real);
+    controls.update();
+    constrainCamera();
+    render();
+
+    // если кадры стабильно долгие, уменьшаем самые дорогие эффекты
+    if (warmup > 0) { warmup -= real; return; }
+    if (real < 0.25 && !document.hidden) { frames++; windowTime += real; }
+    if (windowTime > 2.5) {
+      slow = windowTime / frames > 1 / 45 ? slow + 1 : 0;      // один случайный затор не повод
+      if (slow >= 2) { lowerQuality(); slow = 0; }
+      frames = 0; windowTime = 0;
+    }
+  }
+  renderer.setAnimationLoop(frame);
+  document.addEventListener('visibilitychange', () => { last = performance.now(); });
+
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    clearTimeout(window.__aquaBoot);
+    document.getElementById('status').classList.add('done');
+  }));
+
+  return {
+    renderer, camera, controls, world, swimmers, crab, snailFloor, snailGlass, bubbles, obstacles, plants, optics,
+    advance, render, resetView, togglePause, constrainCamera, get time() { return time; }, get quality() { return quality; },
+    get paused() { return paused; }, lowerQuality,
+  };
+}
+
+const app = main();
+</script>
+</body>
+</html>

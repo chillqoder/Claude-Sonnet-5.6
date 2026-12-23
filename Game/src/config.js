@@ -1,0 +1,97 @@
+// Настройки симуляции. Значения взяты из спецификации game.md и подстроены под авторский маршрут.
+export const STEP = 1 / 120;
+export const MAX_ACCUMULATED = 0.25;
+
+export const TUNING = Object.freeze({
+  maxSpeed: 6.5,
+  carrySpeed: 4.5,
+  groundAccel: 42,
+  airAccel: 28,
+  groundBrake: 38,
+  airBrake: 8,
+  gravity: 32,
+  jumpSpeed: 13,
+  maxFall: 24,
+  coyoteTime: 0.11,
+  jumpBuffer: 0.14,
+  // Переменная высота прыжка: короткое нажатие ≈ 1.3, удержание ≈ 2.6.
+  minJumpHold: 0.085,
+  jumpCutSpeed: 4.5,
+  wallSlideMax: 3,
+  wallJumpVx: 7,
+  wallJumpVy: 12.5,
+  wallJumpLock: 0.1,
+  wallCoyote: 0.08,
+  wallReach: 0.08,
+  dashSpeed: 15,
+  dashTime: 0.16,
+  dashCooldown: 0.45,
+  dashExitSpeed: 6.5,
+
+  playerW: 0.75,
+  playerH: 1.5,
+
+  energyMax: 100,
+  pulseCost: 35,
+  pulseCooldown: 0.7,
+  regenDelay: 1.5,
+  regenRate: 20,
+  pulseRadius: 6,
+  pulseExpand: 0.35,
+  pulseLinger: 0.2,
+  highlightTime: 5,
+
+  integrity: 3,
+  shieldCost: 50,
+  shieldImmunity: 0.8,
+  hurtImmunity: 1.2,
+  knockbackX: 6,
+  knockbackY: 6,
+  knockbackTime: 0.18,
+
+  interactReach: 1.3,
+
+  relayCinematic: 2.6,
+  shutdownTime: 1.0,
+  retryShutdownTime: 0.55,
+  rebootTime: 0.9,
+  rebootImmunity: 1.2,
+  crushTime: 0.05,
+
+  skitterSpeed: 1.4,
+  skitterDetect: 5,
+  skitterAlert: 0.5,
+  skitterLunge: 0.45,
+  skitterLungeSpeed: 7.5,
+  skitterRecover: 0.9,
+  skitterStun: 2,
+
+  droneSpeed: 1.2,
+  droneRange: 9,
+  droneAim: 0.8,
+  droneAimLock: 0.25,
+  droneCooldown: 1.8,
+  droneStun: 2.5,
+  boltSpeed: 6,
+  boltLife: 3,
+  boltRadius: 0.18,
+
+  sentinelClosed: 1.6,
+  sentinelWarning: 1.0,
+  sentinelFiring: 0.9,
+  sentinelVenting: 2.0,
+  beamHalf: 0.16,
+
+  ventDormant: 1.5,
+  ventWarning: 0.7,
+  ventActive: 1.1,
+
+  pressUp: 2.0,
+  pressWarning: 0.8,
+  pressDrop: 0.22,
+  pressDown: 0.5,
+  pressRise: 1.4,
+
+  activationRange: 14,
+  liftSequence: 11,
+});

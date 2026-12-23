@@ -1,0 +1,33 @@
+// Палитра из художественного задания.
+export const PAL = Object.freeze({
+  bg: 0x101923,
+  rock: 0x384552,
+  edge: 0x93a6b6,
+  grip: 0xc29a5e,
+  gripBack: 0x22282f,
+  steel: 0x5d6b74,
+  steelDark: 0x2e363d,
+  bronze: 0x8c6a43,
+  rust: 0x9a4f2c,
+  crystal: 0x5fa9ae,
+  crystalCore: 0xc9fbff,
+  amber: 0xffb347,
+  amberDim: 0x6b5334,
+  teal: 0x3fd0b6,
+  hazard: 0xff5a36,
+  ceramic: 0xe7e1d4,
+  ceramicShade: 0xbfb8aa,
+  charcoal: 0x2c3138,
+  cape: 0xb0542f,
+  lens: 0xffb03a,
+  core: 0x55e8ff,
+  wood: 0x5a4332,
+  water: 0x1d4a5c,
+  waterLine: 0x7fd4e2,
+  paleSky: 0xb9c8d2,
+  dawnLow: 0xffb27a,
+  dawnHigh: 0x9fc0d8,
+  text: 0xefe8da,
+});
+
+export const css = (hex) => `#${hex.toString(16).padStart(6, '0')}`;

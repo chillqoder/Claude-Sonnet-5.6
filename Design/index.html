@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Unknot — a vibe coding studio. Bring us your knot.</title>
+  <meta name="description" content="Unknot is a vibe coding studio. Websites, web apps, automations, integrations, MVPs and SaaS — designed by people, built fast with AI, priced before we start.">
+  <meta name="theme-color" content="#2B3BFF">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%232B3BFF'/%3E%3Ccircle cx='20' cy='20' r='10' fill='none' stroke='%23FFB800' stroke-width='6' stroke-linecap='round' stroke-dasharray='55 8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/styles.css">
+  <script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <canvas id="cord" aria-hidden="true"></canvas>
+  <canvas id="cord-front" aria-hidden="true"></canvas>
+
+  <header class="nav">
+    <a class="logo" href="#top" aria-label="Unknot, back to top">
+      <svg class="logo-mark" viewBox="-20 -20 40 40" aria-hidden="true"><path id="logo-path" d="M0 -13A13 13 0 1 1 0 13A13 13 0 1 1 0 -13Z"/></svg>
+      <span>unknot</span>
+    </a>
+    <nav class="links" aria-label="Main">
+      <a href="#knots">What we build</a>
+      <a href="#front">Concept work</a>
+      <a href="#why">Why us</a>
+      <a href="#process">Process &amp; prices</a>
+    </nav>
+    <a class="nav-cta" href="#contact">Send your knot</a>
+    <button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menu</button>
+  </header>
+
+  <div class="menu" id="menu" hidden>
+    <a href="#knots">What we build</a>
+    <a href="#front">Front of house</a>
+    <a href="#back">Back of house</a>
+    <a href="#launch">Zero to launched</a>
+    <a href="#why">Why us</a>
+    <a href="#process">Process &amp; prices</a>
+    <a href="#contact">Send your knot</a>
+  </div>
+
+  <main id="main">
+
+    <!-- 1 -->
+    <section id="top" class="hero" aria-labelledby="hero-title">
+      <div class="wrap">
+        <p class="kicker">A vibe coding studio</p>
+        <h1 id="hero-title" class="mega">
+          <span class="line">Bring us</span>
+          <span class="line">your knot.</span>
+        </h1>
+        <div class="hero-foot" data-keep-clear>
+          <p class="lede">The app you can't build. The spreadsheet that eats your Fridays. Two tools that refuse to talk. We turn it into working software: <strong>websites, web apps, automations, integrations, MVPs and SaaS</strong>.</p>
+          <div class="actions">
+            <a class="btn" href="#contact">Send us your knot</a>
+            <a class="btn btn-line" href="#knots">Watch it untangle</a>
+          </div>
+        </div>
+        <ul class="facts" data-keep-clear>
+          <li><b>5 days</b> to something you can click</li>
+          <li><b>Fixed price</b> before we start</li>
+          <li><b>Yours</b>: code, accounts, data</li>
+        </ul>
+        <div class="stage" data-stage></div>
+        <p class="note" aria-hidden="true">
+          <svg viewBox="0 0 70 46"><path d="M6 4C8 30 30 40 64 34M54 26L66 34L55 43"/></svg>
+          <span>your idea, right now.<br><em>go on, grab it.</em></span>
+        </p>
+      </div>
+    </section>
+
+    <!-- 2 -->
+    <section id="knots" class="knots" aria-labelledby="knots-title">
+      <div class="wrap">
+        <div class="knots-head">
+          <h2 id="knots-title" class="display" data-reveal><span>Which knot</span> <span>is yours?</span></h2>
+          <p class="lede">Pick the one that sounds like your Tuesday. The cord re-ties itself into what we'd build.</p>
+        </div>
+        <ul class="choices">
+          <li><button type="button" data-knot="orders" data-shape="infinity" data-label="Automation" aria-pressed="false"><q>We retype WhatsApp orders into a spreadsheet.</q><span>Automation</span></button></li>
+          <li><button type="button" data-knot="website" data-shape="window" data-label="Website" aria-pressed="false"><q>Our website is from 2014, and it shows.</q><span>Website</span></button></li>
+          <li><button type="button" data-knot="mvp" data-shape="rocket" data-label="MVP" aria-pressed="false"><q>I have a pitch deck. I don't have a product.</q><span>MVP</span></button></li>
+          <li><button type="button" data-knot="integration" data-shape="chain" data-label="Integration" aria-pressed="false"><q>Our tools don't talk, so we're the translators.</q><span>Integration</span></button></li>
+          <li><button type="button" data-knot="portal" data-shape="key" data-label="Web app" aria-pressed="false"><q>Customers keep asking for a login.</q><span>Web app</span></button></li>
+          <li><button type="button" data-knot="saas" data-shape="coil" data-label="SaaS" aria-pressed="false"><q>We sell this by hand. It should be software.</q><span>SaaS</span></button></li>
+        </ul>
+        <div class="knots-show">
+          <div class="stage" data-stage></div>
+          <div class="answers" aria-live="polite">
+            <article class="answer answer-empty is-current" data-for="">
+              <p class="hand">six knots we meet most. pick one.</p>
+            </article>
+            <article class="answer" data-for="orders">
+              <img src="assets/img/knot-orders.webp" alt="A jade phone and blank order slips tied together with blue cord" width="441" height="460" loading="lazy">
+              <div>
+                <h3>An automation that reads the messages</h3>
+                <p>Orders land in your sheet by themselves. The odd ones get flagged for a human.</p>
+                <p class="terms"><span>1–2 weeks</span><span>from €2,400</span></p>
+                <button type="button" class="link" data-add="orders">Add this to my brief</button>
+              </div>
+            </article>
+            <article class="answer" data-for="website">
+              <img src="assets/img/knot-oldsite.webp" alt="An old beige computer monitor wrapped in blue cord" width="400" height="460" loading="lazy">
+              <div>
+                <h3>A custom site that says what you do</h3>
+                <p>Clear in five seconds, fast on a bad signal, and editable without calling us.</p>
+                <p class="terms"><span>2–3 weeks</span><span>from €4,800</span></p>
+                <button type="button" class="link" data-add="website">Add this to my brief</button>
+              </div>
+            </article>
+            <article class="answer" data-for="mvp">
+              <img src="assets/img/knot-napkin.webp" alt="A crumpled napkin sketch and a chewed pencil looped with blue cord" width="441" height="460" loading="lazy">
+              <div>
+                <h3>A first version people can use</h3>
+                <p>Sign-up, the one thing that matters, and analytics. In front of users, not slides.</p>
+                <p class="terms"><span>3–5 weeks</span><span>from €12,000</span></p>
+                <button type="button" class="link" data-add="mvp">Add this to my brief</button>
+              </div>
+            </article>
+            <article class="answer" data-for="integration">
+              <img src="assets/img/knot-plugs.webp" alt="Two mismatched plugs, red and pink, with their blue cords knotted together" width="460" height="438" loading="lazy">
+              <div>
+                <h3>Your tools, on speaking terms</h3>
+                <p>CRM, billing, inbox and calendar wired together, with a log you can actually read.</p>
+                <p class="terms"><span>1–3 weeks</span><span>from €3,200</span></p>
+                <button type="button" class="link" data-add="integration">Add this to my brief</button>
+              </div>
+            </article>
+            <article class="answer" data-for="portal">
+              <img src="assets/img/knot-door.webp" alt="A small pink door with blue cord threaded through its keyhole" width="419" height="460" loading="lazy">
+              <div>
+                <h3>A portal your customers log into</h3>
+                <p>Status, documents and invoices, so they stop emailing to ask.</p>
+                <p class="terms"><span>4–6 weeks</span><span>from €14,000</span></p>
+                <button type="button" class="link" data-add="portal">Add this to my brief</button>
+              </div>
+            </article>
+            <article class="answer" data-for="saas">
+              <img src="assets/img/knot-stamp.webp" alt="A violet rubber stamp and a brass bell joined by coiled blue cord" width="460" height="386" loading="lazy">
+              <div>
+                <h3>A product that sells while you sleep</h3>
+                <p>Accounts, subscriptions, billing, an admin panel, and the boring parts done properly.</p>
+                <p class="terms"><span>6–10 weeks</span><span>from €28,000</span></p>
+                <button type="button" class="link" data-add="saas">Add this to my brief</button>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3 -->
+    <section id="front" class="front" aria-labelledby="front-title">
+      <div class="wrap">
+        <div class="copy">
+          <h2 id="front-title" class="display" data-reveal><span>Front of</span> <span>house</span></h2>
+          <p class="lede">Websites that explain you in five seconds. Web apps people come back to. Designed from scratch, quick on an old phone, yours to edit.</p>
+          <article class="concept">
+            <p class="tag">Concept project · not client work</p>
+            <h3>Saltbox, a nine-room guesthouse</h3>
+            <p>The brief we set ourselves: take bookings without handing a cut to a booking giant, and let the owner change prices between breakfasts.</p>
+            <div class="booking" role="group" aria-label="Saltbox booking demo">
+              <p class="booking-title">Try it: pick your nights in June</p>
+              <div class="days"></div>
+              <p class="booking-out" aria-live="polite">Pick a check-in day.</p>
+              <button type="button" class="btn btn-small" data-reserve disabled>Reserve</button>
+            </div>
+          </article>
+        </div>
+        <div class="art">
+          <div class="stage" data-stage></div>
+          <img class="still" src="assets/img/saltbox.webp" alt="A painted model guesthouse with a brass key and a striped pebble, wrapped in blue braided cord" width="932" height="980" loading="lazy">
+        </div>
+      </div>
+    </section>
+
+    <!-- 4 -->
+    <section id="back" class="back" aria-labelledby="back-title">
+      <div class="wrap">
+        <div class="art">
+          <div class="stage" data-stage></div>
+          <img class="still" src="assets/img/proof.webp" alt="Croissants, a dark rye loaf and blank order tickets threaded on orange braided cord" width="953" height="980" loading="lazy">
+        </div>
+        <div class="copy">
+          <h2 id="back-title" class="display" data-reveal><span>Back of</span> <span>house</span></h2>
+          <p class="lede">Automations and integrations: the work that happens while you're at lunch. No copy-paste, no “did anyone send that invoice?”</p>
+          <article class="concept">
+            <p class="tag">Concept project · not client work</p>
+            <h3>Proof, a wholesale bakery's night shift</h3>
+            <p>Cafés text their orders at 11pm. At 4am someone copies them onto a whiteboard. Not any more.</p>
+            <div class="log-box">
+              <div class="log-head">
+                <p>Last night, unattended</p>
+                <button type="button" class="btn btn-small" data-run>Run the night</button>
+              </div>
+              <ol class="log">
+                <li><time>23:14</time><span>Café Norte texts: “20 croissants, 6 rye, same as Tuesday.”</span></li>
+                <li><time>23:14</time><span>Order read, matched to their usual, added to tomorrow.</span></li>
+                <li><time>04:00</time><span>Bake sheet prints beside the oven.</span></li>
+                <li><time>05:30</time><span>Delivery route built: 14 stops.</span></li>
+                <li><time>08:00</time><span>Invoices raised in the accounting tool and sent.</span></li>
+                <li><time>+14d</time><span>Still unpaid? One polite nudge goes out.</span></li>
+              </ol>
+            </div>
+            <ul class="wires" aria-label="Tools wired together">
+              <li>WhatsApp</li><li>Sheets</li><li>Accounting</li><li>Maps</li><li>Printer</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5 -->
+    <section id="launch" class="launch" aria-labelledby="launch-title">
+      <div class="wrap">
+        <header class="launch-head">
+          <h2 id="launch-title" class="display" data-reveal><span>Zero to</span> <span>launched</span></h2>
+          <p class="lede">MVPs and SaaS: the smallest version real people will pay for, built to grow without a rewrite.</p>
+        </header>
+        <div class="stage" data-stage></div>
+        <div class="scrub">
+          <label for="week">Drag through the first four weeks</label>
+          <input id="week" type="range" min="0" max="4" step="0.01" value="0" aria-valuetext="Week 0">
+          <div class="weeks">
+            <button type="button" data-week="0">Week 0</button>
+            <button type="button" data-week="1">Week 1</button>
+            <button type="button" data-week="2">Week 2</button>
+            <button type="button" data-week="3">Week 3</button>
+            <button type="button" data-week="4">Week 4</button>
+          </div>
+          <ol class="captions" aria-live="polite">
+            <li class="is-current">A voice note and a sketch on a napkin.</li>
+            <li>A clickable prototype on a phone. Two instructors try to break it.</li>
+            <li>Bookings and payments work from end to end.</li>
+            <li>The tide feed moves lessons by itself.</li>
+            <li>Live. Time to invite the first school.</li>
+          </ol>
+        </div>
+        <article class="concept">
+          <img class="still" src="assets/img/lowtide.webp" alt="A striped model surfboard, a shell, a brass tide clock and a red mask tied with blue cord" width="939" height="980" loading="lazy">
+          <div>
+            <p class="tag">Concept project · not client work</p>
+            <h3>Lowtide, bookings for surf schools</h3>
+            <p>Lessons move with the tide. Lowtide reschedules them, tells the students and takes payment up front. One product, many schools, a monthly subscription.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 6 -->
+    <section id="why" class="why" aria-labelledby="why-title">
+      <div class="wrap">
+        <h2 id="why-title" class="display" data-reveal><span>Vibe coding,</span> <span>with <span class="nw">grown-ups</span></span> <span>in the room</span></h2>
+        <div class="why-grid">
+          <div class="copy">
+            <p class="lede">Yes, AI writes a lot of our code. That is why we're fast. It is not why we're good.</p>
+            <div class="split">
+              <div>
+                <h3>The machine</h3>
+                <ul>
+                  <li>Drafts the dull 80% in an afternoon</li>
+                  <li>Writes tests without sighing</li>
+                  <li>Tries three approaches before lunch</li>
+                </ul>
+              </div>
+              <div>
+                <h3>The humans</h3>
+                <ul>
+                  <li>Decide what is worth building at all</li>
+                  <li>Read every line before it ships</li>
+                  <li>Design for the tired person using it</li>
+                  <li>Say so when software isn't the answer</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+          <div class="art">
+            <div class="stage" data-stage></div>
+            <p class="hand">someone is always reading the code.</p>
+          </div>
+        </div>
+        <div class="promises-row">
+          <img class="still" src="assets/img/grownups.webp" alt="Red reading glasses, a pencil and a magnifying glass resting on a neat coil of lime cord" width="980" height="972" loading="lazy">
+          <ul class="promises">
+            <li tabindex="0"><b>A price first.</b> Fixed and in writing before we build a thing.</li>
+            <li tabindex="0"><b>A demo every Friday.</b> Working software, not a status update.</li>
+            <li tabindex="0"><b>Yours from day one.</b> Your repository, your hosting, your data.</li>
+            <li tabindex="0"><b>30 days of fixes.</b> Included after launch, no invoice.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7 -->
+    <section id="process" class="process" aria-labelledby="process-title">
+      <div class="wrap">
+        <h2 id="process-title" class="display" data-reveal><span>From knot</span> <span>to shipped</span></h2>
+        <div class="stage" data-stage></div>
+        <ol class="steps">
+          <li tabindex="0" data-step="0" class="is-current">
+            <p class="when">Days 1–2</p>
+            <h3>Listen</h3>
+            <p>A 45-minute call. You talk, we map the knot.</p>
+            <p class="get">You get a one-page plan and a fixed price.</p>
+          </li>
+          <li tabindex="0" data-step="1">
+            <p class="when">Day 5</p>
+            <h3>Prototype</h3>
+            <p>Something you can click, not a slide deck.</p>
+            <p class="get">You get a link to show a real customer.</p>
+          </li>
+          <li tabindex="0" data-step="2">
+            <p class="when">Weeks 2–10</p>
+            <h3>Build</h3>
+            <p>Friday demos and a board you can read.</p>
+            <p class="get">You get working software, tests and monitoring.</p>
+          </li>
+          <li tabindex="0" data-step="3">
+            <p class="when">Launch day</p>
+            <h3>Hand over</h3>
+            <p>We ship it, walk you through it and stay on call.</p>
+            <p class="get">You get the keys. All of them.</p>
+          </li>
+        </ol>
+        <div class="deal">
+          <img class="still" src="assets/img/handover.webp" alt="A violet gift box holding brass keys, a blue notebook and a memory drive, tied with a big bow" width="895" height="980" loading="lazy">
+          <div class="rates">
+            <h3>Three ways to hire us</h3>
+            <ul>
+              <li><b>Snip</b><span>One knot, a week or two: an automation, an integration or a landing page.</span><em>from €2,400</em></li>
+              <li><b>Untie</b><span>A website, web app, MVP or SaaS, built end to end.</span><em>from €4,800</em></li>
+              <li><b>Keep</b><span>Care and steady improvements after launch. Cancel any month.</span><em>€1,500/mo</em></li>
+            </ul>
+            <p class="rates-note">Prices exclude VAT. You see the final number before we start.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8 -->
+    <section id="contact" class="contact" aria-labelledby="contact-title">
+      <div class="wrap">
+        <div class="copy">
+          <h2 id="contact-title" class="display" data-reveal><span>Tie it</span> <span>up</span></h2>
+          <p class="lede">Tell us about your knot. The loop closes as you go: two ends, one tidy <em>unknot</em>.</p>
+          <div class="stage" data-stage></div>
+          <p class="loop-state" aria-live="polite">Loop 0% closed</p>
+          <div class="direct">
+            <img class="still" src="assets/img/tincan.webp" alt="A tin-can telephone, one red can and one pink, joined by a loop of orange cord" width="1200" height="543" loading="lazy">
+            <p>Rather just write? <a href="mailto:hello@unknot.example" data-mail>hello@unknot.example</a><br>A person replies within one working day.</p>
+          </div>
+        </div>
+
+        <form id="brief" class="brief" novalidate>
+          <div class="field">
+            <label for="f-name">Your name</label>
+            <input id="f-name" name="name" type="text" autocomplete="name" required aria-describedby="e-name">
+            <p class="err" id="e-name"></p>
+          </div>
+          <div class="field">
+            <label for="f-email">Email</label>
+            <input id="f-email" name="email" type="email" autocomplete="email" required aria-describedby="e-email">
+            <p class="err" id="e-email"></p>
+          </div>
+          <fieldset class="field" aria-describedby="e-knot">
+            <legend>Which knot?</legend>
+            <div class="chips">
+              <label><input type="radio" name="knot" value="Automation" data-key="orders"><span>Automation</span></label>
+              <label><input type="radio" name="knot" value="Website" data-key="website"><span>Website</span></label>
+              <label><input type="radio" name="knot" value="Web app" data-key="portal"><span>Web app</span></label>
+              <label><input type="radio" name="knot" value="Integration" data-key="integration"><span>Integration</span></label>
+              <label><input type="radio" name="knot" value="MVP" data-key="mvp"><span>MVP</span></label>
+              <label><input type="radio" name="knot" value="SaaS" data-key="saas"><span>SaaS</span></label>
+              <label><input type="radio" name="knot" value="Not sure yet" data-key="other"><span>Not sure yet</span></label>
+            </div>
+            <p class="err" id="e-knot"></p>
+          </fieldset>
+          <div class="field">
+            <label for="f-story">What's tangled?</label>
+            <textarea id="f-story" name="story" rows="4" required aria-describedby="e-story" placeholder="Every Friday I spend three hours…"></textarea>
+            <p class="err" id="e-story"></p>
+          </div>
+          <fieldset class="field">
+            <legend>Budget <small>(optional)</small></legend>
+            <div class="chips">
+              <label><input type="radio" name="budget" value="Under €5k"><span>Under €5k</span></label>
+              <label><input type="radio" name="budget" value="€5–15k"><span>€5–15k</span></label>
+              <label><input type="radio" name="budget" value="€15–40k"><span>€15–40k</span></label>
+              <label><input type="radio" name="budget" value="Over €40k"><span>Over €40k</span></label>
+            </div>
+          </fieldset>
+          <div class="actions">
+            <button type="submit" class="btn">Email this brief</button>
+            <button type="button" class="btn btn-line" data-copy>Copy it instead</button>
+          </div>
+          <p class="form-note">“Email this brief” opens your mail app with everything filled in. Nothing is sent until you press send there.</p>
+          <div class="sent" hidden>
+            <p class="sent-title" role="status"></p>
+            <textarea class="sent-text" rows="7" readonly aria-label="Your brief as text"></textarea>
+          </div>
+          <noscript><p class="form-note">JavaScript is off, so the form can't fill your email for you. Write to <a href="mailto:hello@unknot.example">hello@unknot.example</a>.</p></noscript>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap">
+      <p class="foot-mark">unknot</p>
+      <p>A vibe coding studio. The projects on this page are our own concept work, not client projects.</p>
+      <a href="#top">Back to the knot ↑</a>
+    </div>
+  </footer>
+
+  <script src="js/formations.js"></script>
+  <script src="js/cord-renderer.js"></script>
+  <script src="js/scene.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101923">
+  <title>DEEPWAKE</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="src/ui/styles.css">
+</head>
+<body>
+  <canvas id="game" aria-label="DEEPWAKE game view"></canvas>
+
+  <div id="ui">
+    <header id="hud" hidden>
+      <div class="hud-group">
+        <section class="hud-panel" aria-label="Integrity">
+          <span class="hud-label">Integrity</span>
+          <span id="integrity" class="segments" role="img" aria-label="3 of 3"><i></i><i></i><i></i></span>
+        </section>
+        <section class="hud-panel resonance" aria-label="Resonance">
+          <span class="hud-label">Resonance</span>
+          <div id="meter" class="meter" role="meter" aria-label="Resonance: a pulse costs 35, a shield uses 50" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+            <div id="meter-fill"></div>
+            <span class="tick" style="left:35%"></span>
+            <span class="tick shield" style="left:50%"></span>
+          </div>
+          <span id="energy-value">100</span>
+          <span class="costs" aria-label="Abilities"><span id="ab-dash">Dash</span><span id="cost-pulse">Pulse 35</span><span id="cost-shield">Shield 50</span></span>
+        </section>
+      </div>
+      <div class="hud-group right">
+        <section class="hud-panel" aria-label="Relays">
+          <span class="hud-label">Relays</span>
+          <span class="relays"><b data-relay="A">A</b><b data-relay="B">B</b><b data-relay="C">C</b></span>
+        </section>
+        <section class="hud-panel" aria-label="Archives">
+          <span class="hud-label">Archives</span>
+          <span id="archive-count">0/3</span>
+        </section>
+        <section class="hud-panel clock" aria-label="Expedition time"><span id="clock">0:00.0</span></section>
+        <div class="hud-buttons">
+          <button id="btn-mute" type="button" aria-pressed="false">Sound On</button>
+          <button id="btn-pause" type="button">Pause</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="carry" hidden><span class="cell-icon" aria-hidden="true"></span><span id="carry-text">Carrying a cell · E sets it down</span></div>
+    <div id="prompt" hidden></div>
+
+    <aside id="archive-card" hidden aria-live="polite">
+      <div class="archive-head">
+        <span class="hud-label">Memory Archive</span>
+        <button id="btn-archive-close" type="button" aria-label="Dismiss archive">✕</button>
+      </div>
+      <h3 id="archive-title"></h3>
+      <p id="archive-text"></p>
+      <span class="hint" id="archive-hint">Enter to dismiss · read again from the pause menu</span>
+    </aside>
+    <div id="toast" role="status" aria-live="polite"></div>
+
+    <div id="title" class="overlay">
+      <div class="panel title-panel">
+        <h1>DEEPWAKE</h1>
+        <p class="lead">Restore three relays and reach the ascent lift.</p>
+        <button id="btn-begin" class="primary" type="button">Begin Expedition</button>
+        <ul class="keys" id="title-keys"></ul>
+        <dl class="records" id="title-records"></dl>
+        <div class="options">
+          <button type="button" data-opt="sound"></button>
+          <button type="button" data-opt="motion"></button>
+          <button type="button" data-opt="touch"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="pause" class="overlay" hidden>
+      <div class="panel pause-panel" role="dialog" aria-labelledby="pause-heading">
+        <h2 id="pause-heading">Expedition Paused</h2>
+        <button id="btn-resume" class="primary" type="button">Resume</button>
+        <button id="btn-retry" type="button">Retry from Checkpoint <small>Return to the last station · keeps restored relays</small></button>
+        <button id="btn-restart" class="danger" type="button">Restart Expedition <small>Reset relays, discoveries and the run clock</small></button>
+        <div class="options">
+          <button type="button" data-opt="sound"></button>
+          <button type="button" data-opt="motion"></button>
+          <button type="button" data-opt="touch"></button>
+        </div>
+        <section class="archives" aria-label="Memory archives">
+          <h3>Memory Archives</h3>
+          <ol id="pause-archives"></ol>
+        </section>
+        <ul class="keys" id="pause-keys"></ul>
+      </div>
+    </div>
+
+    <div id="recovery" class="overlay soft" hidden>
+      <div class="recovery-box">
+        <h2>Rebooting at Station</h2>
+        <p id="recovery-reason"></p>
+        <div class="progress"><span id="recovery-progress"></span></div>
+      </div>
+    </div>
+
+    <div id="complete" class="overlay" hidden>
+      <div class="panel complete-panel" role="dialog" aria-labelledby="complete-heading">
+        <h2 id="complete-heading">Signal Restored</h2>
+        <p id="complete-badge" class="badge"></p>
+        <dl id="complete-stats" class="records"></dl>
+        <h3>Records</h3>
+        <dl id="complete-records" class="records"></dl>
+        <button id="btn-new" class="primary" type="button">New Expedition</button>
+      </div>
+    </div>
+
+    <div id="fatal" class="overlay" hidden>
+      <div class="panel"><h1>DEEPWAKE</h1><p id="fatal-text"></p></div>
+    </div>
+
+    <div id="touch" hidden>
+      <div class="touch-move">
+        <button type="button" data-action="left" aria-label="Move left">◀</button>
+        <button type="button" data-action="right" aria-label="Move right">▶</button>
+      </div>
+      <div class="touch-act">
+        <button type="button" data-action="pulse" aria-label="Echo pulse">PULSE</button>
+        <button type="button" data-action="interact" aria-label="Interact">USE</button>
+        <button type="button" data-action="dash" aria-label="Dash">DASH</button>
+        <button type="button" data-action="jump" aria-label="Jump" class="big">JUMP</button>
+      </div>
+    </div>
+  </div>
+
+  <noscript><p style="color:#efe8da;padding:2rem">DEEPWAKE needs JavaScript.</p></noscript>
+  <script>
+    if (location.protocol === 'file:') {
+      document.getElementById('title').hidden = true;
+      document.getElementById('fatal').hidden = false;
+      document.getElementById('fatal-text').textContent =
+        'Serve this folder over HTTP (for example: python3 -m http.server 8000) and open http://localhost:8000.';
+    }
+  </script>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

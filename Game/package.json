@@ -1,0 +1,11 @@
+{
+  "name": "deepwake",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DEEPWAKE — an atmospheric voxel platformer built with vanilla JavaScript and Three.js",
+  "type": "module",
+  "scripts": {
+    "serve": "node tools/serve.mjs",
+    "test": "node --test"
+  }
+}
